@@ -28,4 +28,4 @@
 
 按模板最终显示顺序通读。除置顶的必做提醒外，混合更新的第一项内容须能让 CAD 用户辨认触发场景和变化。删去重复的安装介绍，核对每项操作是否保留了它的条件和可选性。
 
-只返回符合 `outputSchema`、`constraints` 和 `organizationTemplate` 的 JSON。为每段选择足以支持其事实的原件，将它们在 `sources` 中的完整 `id` 逐字复制到 `sourceIds`。多份材料重复证明同一事实时，引用最直接的一份。提交前核对每个编号都与输入原值完全一致，`qualification` 与证据状态一致。`summary` 是单行纯文字。其他 `textZh` 采用单行 `**短标题**。具体说明`，标题只用普通文字，命令、文件名和链接放在正文。
+只返回符合 `outputSchema`、`constraints` 和 `organizationTemplate` 的 JSON。为每段选择足以支持其事实的原件，将它们在 `sources` 中的完整 `id` 逐字复制到 `sourceIds`。多份材料重复证明同一事实时，引用最直接的一份。提交前核对每个编号都与输入原值完全一致，`qualification` 与证据状态一致。`summary` 是单行纯文字。其他 `textZh` 采用单行 `**短标题**：具体说明`，标题只用普通文字，命令、文件名和链接放在正文。

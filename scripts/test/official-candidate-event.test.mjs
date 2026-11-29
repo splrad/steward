@@ -823,7 +823,7 @@ test('renders only evidence-bound Copilot sections and validates the official se
       assert.equal(value.sources[0].details.instruction, '升级前备份设置。');
       return { text: JSON.stringify({ paragraphs: [{
         section: 'requiredActions', sourceIds: [value.sources[0].id], qualification: 'SOURCE_CONFIRMED',
-        textZh: '**升级用户**。升级前备份设置。',
+        textZh: '**升级用户**：升级前备份设置。',
       }] }) };
     },
   });
@@ -834,7 +834,7 @@ test('renders only evidence-bound Copilot sections and validates the official se
   assert.ok(draft.body.includes('/compare/' + previousSha + '...' + initialSha));
   assert.ok(!section.body.includes(initialSha));
   assert.ok(draft.body.includes('**Files changed**'));
-  assert.match(section.body, /> \[!IMPORTANT\][\s\S]+升级前备份设置/);
+  assert.ok(section.body.includes('> [!IMPORTANT]\n>\n> - **升级用户**：升级前备份设置。'));
   assert.match(section.body, /版本记录/);
   assert.doesNotMatch(section.body, /获取与使用|本次更新|候选文件差异/);
   assert.equal(PullRequestBody.parse(draft.body).releaseData[0].notes, nativeDraftBody(section.version, section.body));
