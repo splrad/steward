@@ -24,9 +24,12 @@ class LockContractTest(unittest.TestCase):
         current["aube"]["path"] = ".mise/locks/npm-npm/12.2.3"
         new = {"tools": {"npm:npm": [current]}}
         self.assertEqual(list(candidate["checked_records"](old, new)), [("npm", record, current)])
-        with self.assertRaisesRegex(ValueError, "npm lock path"):
-            list(candidate["checked_records"](old, {"tools": {"npm:npm": [record]}}))
+        self.assertEqual(list(candidate["checked_records"](new, old)), [("npm", current, record)])
+        for base, key, wrong_path in ((old, "npm:npm", record), (new, "npm", current)):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "npm lock path"):
+                list(candidate["checked_records"](base, {"tools": {key: [wrong_path]}}))
         for other in ({"npm": [record], "npm:npm": [current]},
+                      {"npm": [{**record, "backend": "npm:other"}]},
                       {"npm:npm": [{**current, "backend": "npm:other"}]}):
             with self.assertRaisesRegex(ValueError, "official npm"):
                 list(candidate["checked_records"](old, {"tools": other}))
