@@ -15,7 +15,7 @@ concurrency:
 jobs:
   classify:
     env:
-      MISE_ENABLE_TOOLS: node,npm
+      MISE_ENABLE_TOOLS: node,npm:npm
     if: github.actor_id == '301115370' && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha
     runs-on: ubuntu-26.04
     timeout-minutes: 15
