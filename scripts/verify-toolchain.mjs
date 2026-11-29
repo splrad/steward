@@ -9,7 +9,9 @@ export async function verifyToolchain(root = process.cwd(), runtimeRoot = root) 
   });
   if (result.error || result.status !== 0) throw new Error('mise locked tool inventory is unavailable');
   const inventory = JSON.parse(result.stdout);
-  for (const tool of ['node', 'npm', 'github:jdx/jactionlint', 'aqua:koalaman/shellcheck', 'python', 'aqua:astral-sh/ruff',
+  const npmKey = Object.hasOwn(inventory, 'npm:npm') ? 'npm:npm' : 'npm';
+  if (npmKey !== 'npm' && Object.hasOwn(inventory, 'npm')) throw new Error('duplicate locked npm tools');
+  for (const tool of ['node', npmKey, 'github:jdx/jactionlint', 'aqua:koalaman/shellcheck', 'python', 'aqua:astral-sh/ruff',
     'aqua:astral-sh/uv', 'aqua:zizmorcore/zizmor', 'aqua:cli/cli',
     'aqua:lycheeverse/lychee', 'aqua:oras-project/oras', 'aqua:anchore/syft']) {
     const entries = inventory[tool];
@@ -25,9 +27,10 @@ export async function verifyToolchain(root = process.cwd(), runtimeRoot = root) 
   if (process.versions.node !== inventory.node[0].version
     || !await isInside(inventory.node[0].install_path, process.execPath)) throw new Error('Node does not match mise lock');
   const npmCli = process.env.npm_execpath;
-  if (!npmCli || !await isInside(inventory.npm[0].install_path, npmCli)) throw new Error('npm must run from mise lock');
+  const lockedNpm = inventory[npmKey][0];
+  if (!npmCli || !await isInside(lockedNpm.install_path, npmCli)) throw new Error('npm must run from mise lock');
   const npm = spawnSync(process.execPath, [npmCli, '--version'], { shell: false, encoding: 'utf8', timeout: 30_000 });
-  if (npm.error || npm.status !== 0 || npm.stdout.trim() !== inventory.npm[0].version) throw new Error('npm does not match mise lock');
+  if (npm.error || npm.status !== 0 || npm.stdout.trim() !== lockedNpm.version) throw new Error('npm does not match mise lock');
   const pkg = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
   const lock = JSON.parse(await readFile(resolve(root, 'package-lock.json'), 'utf8'));
   if (pkg.engines?.node || pkg.packageManager || lock.packages[''].engines?.node || lock.packages[''].packageManager) {

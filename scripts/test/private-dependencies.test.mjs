@@ -7,7 +7,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {dependencyMode,loadPolicy,inventory,checkInventory,highFindings,requireOnline,actionFindings,newActions,newPackageFindings,newTools,assertInputScope,assertGovernanceOnlyScope,assertCopierInputs,copierTitleBytes,licenseFacts} from '../private-dependency-policy.mjs';
 import {upstreamReference,run,assertVerifiedActionTag,main,docker} from '../validation-private-dependencies.mjs';
-import {nodeFindings,miseFindings,miseVersions,archiveInventory} from '../private-tool-security.mjs';
+import {nodeFindings,miseFindings,miseVersions,archiveInventory,privateNodeTools} from '../private-tool-security.mjs';
 import {npmToolLock} from '../npm-tool-lock.mjs';
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
 import YAML from 'yaml';
@@ -153,10 +153,25 @@ test('upstream source is immutable and unique; path collisions and unrecognized 
  assert.equal(upstreamReference(YAML.stringify(document),item),OTHER);
  document.jobs.sync.steps[0].with.ref='main';assert.throws(()=>upstreamReference(YAML.stringify(document),item),/UPSTREAM_SHA/);
  document.jobs.sync.steps[0].with.ref=OTHER;document.jobs.sync.steps.push(structuredClone(document.jobs.sync.steps[0]));assert.throws(()=>upstreamReference(YAML.stringify(document),item),/UPSTREAM_REFERENCE/);
- assertInputScope(['mise.lock','safe-settings/settings.yml','.mise/locks/npm/12.2.1/aube-lock.yaml','release-pauses.json']);
+ assertInputScope(['mise.lock','safe-settings/settings.yml','.mise/locks/npm/12.2.1/aube-lock.yaml',
+   '.mise/locks/npm-npm/12.2.3/package.json','release-pauses.json']);
  for(const file of ['package.json','requirements.txt','.npmrc','safe-settings/validator.js','.github/workflows/extra.yml',
    'other/release-pauses.json','release-pauses.js'])assert.throws(()=>assertInputScope([file]),/INPUT_UNCOVERED/);
  assert.throws(()=>assertGovernanceOnlyScope(['release-pauses.json']),/GOVERNANCE_INPUT_UNCOVERED/);
+});
+test('both npm lock layouts bind exactly one registry tool and its own graph',()=>{
+ for (const [key,dir] of [['npm','npm'],['npm:npm','npm-npm']]) {
+  const toolPath='.mise/locks/'+dir+'/12.2.3';
+  const config={tools:{[key]:'latest',node:'latest'},tool_alias:{node:'core:node'},settings:{node:{compile:false}}};
+  if(key==='npm')config.tool_alias.npm='npm:npm';
+  const npm={version:'12.2.3',backend:'npm:npm',aube:{path:toolPath}};
+  const lock={lockfile_version:3,tools:{node:[{version:'26.13.1',backend:'core:node'}],[key]:[npm]}};
+  assert.equal(privateNodeTools(config,lock).toolPath,toolPath);
+  const other=key==='npm'?'npm:npm':'npm';
+  assert.throws(()=>privateNodeTools(config,{...lock,tools:{...lock.tools,[other]:[npm]}}),/MISE_LOCK_SCOPE/);
+  assert.throws(()=>privateNodeTools(config,{...lock,tools:{...lock.tools,[key]:[{...npm,backend:'npm:other'}]}}),/TOOL_BACKENDS/);
+  assert.throws(()=>privateNodeTools(config,{...lock,tools:{...lock.tools,[key]:[{...npm,aube:{path:'elsewhere'}}]}}),/NPM_LOCK_PATH/);
+ }
 });
 test('official supplier ranges use semver, preserve severity, and reject unknown data',()=>{
  const feed={one:{vulnerable:'<26.12.1',patched:'>=26.12.1',severity:'high',cve:'CVE-fixture'}};
