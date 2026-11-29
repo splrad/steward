@@ -37,6 +37,7 @@ type ConditionalNotes = {
 };
 
 const parser = unified().use(remarkParse);
+const descriptionError = 'release item needs a one-line description after its title';
 function fail(reason: string): never { throw new Error(`RELEASE_TEMPLATE: ${reason}`); }
 const sectionByHeading = new Map<string, ReviewedSection>(
   Object.entries(reviewedHeadings).map(([key, value]) => [value, key as ReviewedSection]),
@@ -132,9 +133,9 @@ export function parseConditionalNotes(markdown: string, allowAcquisition = false
       return fail('release item needs a short title');
     const title = leading.children[0].value.trim();
     const body = markdown.slice(leading.position!.end.offset, node.position!.end.offset);
-    const description = body.slice(1).trim();
+    const description = body.startsWith('：') ? descriptionAfterColon(body.slice(1)).trimEnd() : body.slice(1).trim();
     if (!/^[：。]/u.test(body) || !title || /[\r\n*_[\]`\\]/.test(title) || !description || /\r?\n/.test(description))
-      fail('release item needs a one-line description after its title');
+      fail(descriptionError);
     last = { title, description };
     (sections[current] ??= []).push(last);
   }
@@ -291,15 +292,21 @@ const rawFields: Record<string, readonly string[]> = {
 };
 
 function descriptionAfterColon(value: string): string {
-  let text = value.trimStart();
+  const lineBreak = /[\r\n\v\f\u0085\u2028\u2029]/u;
+  const leadingSpaces = /^[\t\p{Zs}]+/u;
+  if (lineBreak.test(value)) fail(descriptionError);
+  let text = value.replace(leadingSpaces, '');
   while (text.startsWith('&')) {
     const reference = /^&#?[a-z0-9]+;/i.exec(text)?.[0];
     if (!reference) break;
     const node = parser.parse(reference).children[0];
-    if (node?.type !== 'paragraph' || node.children[0]?.type !== 'text' || node.children[0].value.trim()) break;
-    text = text.slice(reference.length).trimStart();
+    if (node?.type !== 'paragraph' || node.children[0]?.type !== 'text') break;
+    const decoded = node.children[0].value;
+    if (lineBreak.test(decoded)) fail(descriptionError);
+    if (decoded.replace(leadingSpaces, '')) break;
+    text = text.slice(reference.length).replace(leadingSpaces, '');
   }
-  if (!text) fail('release item needs a one-line description after its title');
+  if (!text) fail(descriptionError);
   return text;
 }
 

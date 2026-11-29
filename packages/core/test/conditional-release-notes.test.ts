@@ -41,7 +41,7 @@ describe('organization conditional release notes', () => {
   it('joins every inline title to its description with one fullwidth colon in preview and release', () => {
     const headings = Object.values(conditionalHeadings).filter(heading => heading !== '概述');
     const separators = ['。 &#x20;', '：　', '：&nbsp;&#32;', '：&emsp;&#x3000;', '：'];
-    const description = '&amp; 的写法见 [使用说明](<https://example.org/guide>) 中的 `&#x20;`。';
+    const description = '&amp; 的写法见 [使用说明](<https://example.org/guide>) 中的 `&#x20;` 和 `&NewLine;`。';
     const input = headings.map((heading, i) => notes(heading, `**${heading}**${separators[i % separators.length]}${description}`)).join('\n');
     const expected = headings.map(heading => `${heading === '必须执行的操作' ? '> ' : ''}- **${heading}**：${description}`);
     const preview = renderCandidateNote('.release-notes/product.md', input, [], { template, repository, sourceSha });
@@ -51,12 +51,23 @@ describe('organization conditional release notes', () => {
     }
   });
 
+  it.each(['&#x0a;', '&NewLine;', '&#13;', '\n', '\u2028'])('rejects a line break after the inline title: %j', lineBreak => {
+    const input = notes('📦 交付方式变化', `**部署器**： &#x20;${lineBreak}下载本版。`);
+    expect(() => parseSupplementalNotes(input, template)).toThrow('one-line description');
+    const preview = () => renderCandidateNote('.release-notes/product.md', input, [], { template, repository, sourceSha });
+    const release = () => renderFrozenReleaseNotes(template, { ...frozen, notes: input });
+    for (const render of [preview, release]) expect(render).toThrow('one-line description');
+  });
+
   it('preserves separators and encoded spaces when replaying a reviewed period template', async () => {
     const input = notes('📦 交付方式变化', '**部署器文件名调整**。&#x20;安装或升级插件。');
     const reviewed = await reviewedConditionalReleaseTemplate(template, previousTemplate);
     expect(reviewed).toBe(previousTemplate);
     expect(renderFrozenReleaseNotes(reviewed, { ...frozen, notes: input })).toContain('- **部署器文件名调整**。&#x20;安装或升级插件。');
     expect(renderFrozenReleaseNotes(template, { ...frozen, notes: input })).toContain('- **部署器文件名调整**：安装或升级插件。');
+    const archivedLineBreak = notes('📦 交付方式变化', '**部署器**。&NewLine;下载本版。');
+    expect(renderFrozenReleaseNotes(reviewed, { ...frozen, notes: archivedLineBreak })).toContain('**部署器**。&NewLine;下载本版。');
+    expect(() => renderFrozenReleaseNotes(template, { ...frozen, notes: archivedLineBreak })).toThrow('one-line description');
     expect(() => renderFrozenReleaseNotes(template, { ...frozen, notes: notes('📦 交付方式变化', '**部署器**：&#x20;') })).toThrow('one-line description');
   });
 
