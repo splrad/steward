@@ -68,6 +68,24 @@ for path in scopes:
  if not any(path.startswith(parent) and path!=parent+'package.json' for parent in named): raise ValueError('orphan module metadata')
 print(json.dumps({'packages':sorted(packages),'moduleScopes':sorted(scopes)}))`,archivePath],join(archivePath,'..'),env).stdout);
 }
+export function privateNodeTools(config, lock) {
+  const qualified = Object.hasOwn(config.tools ?? {}, 'npm:npm');
+  const npmKey = qualified ? 'npm:npm' : 'npm';
+  const toolKeys = 'node,' + npmKey;
+  assert(Object.keys(config).every(k=>['tool_alias','tools','settings'].includes(k))&&Object.keys(config.tools??{}).sort().join(',')===toolKeys,'MISE_CONFIG_SCOPE');
+  const aliases = config.tool_alias ?? {};
+  assert(aliases.node==='core:node'&&Object.keys(aliases).length===(qualified ? 1 : 2)
+    &&(qualified || aliases.npm==='npm:npm'),'MISE_ALIASES');
+  assert(Object.keys(config.settings??{}).every(k=>['lockfile','lockfile_platforms','node'].includes(k))&&config.settings.node?.compile===false,'MISE_SETTINGS');
+  assert(Object.values(config.tools).every(v=>typeof v==='string'&&(v==='latest'||semver.valid(v))),'MISE_TOOL_OPTIONS');
+  assert(lock.lockfile_version===3&&Object.keys(lock.tools??{}).sort().join(',')===toolKeys,'MISE_LOCK_SCOPE');
+  const node=lock.tools.node,npm=lock.tools[npmKey];assert(node.length===1&&npm.length===1,'TOOL_VERSIONS');
+  const n=node[0],p=npm[0];assert(semver.valid(n.version)&&n.backend==='core:node'&&semver.valid(p.version)&&p.backend==='npm:npm','TOOL_BACKENDS');
+  const toolPath = '.mise/locks/' + (qualified ? 'npm-npm' : 'npm') + '/' + p.version;
+  assert(p.aube?.path===toolPath,'NPM_LOCK_PATH');
+  return {node:n, npm:p, toolPath};
+}
+
 export async function scanTools({workspace,entries,blob,input,output,documents,requiredWorkflow,env,run,docker,image,github,supplier}){
   assert(env.PRIVATE_PYTHON&&env.PRIVATE_SYFT,'TRUSTED_TOOL_PATHS');
   const parsed={};
@@ -76,14 +94,7 @@ export async function scanTools({workspace,entries,blob,input,output,documents,r
     const result=run(env.PRIVATE_PYTHON,['-I','-c','import json,tomllib,sys; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))',path],input,env);
     parsed[name]=JSON.parse(result.stdout);
   }
-  const config=parsed['mise.toml'],lock=parsed['mise.lock'];
-  assert(Object.keys(config).every(k=>['tool_alias','tools','settings'].includes(k))&&Object.keys(config.tools??{}).sort().join(',')==='node,npm','MISE_CONFIG_SCOPE');
-  assert(config.tool_alias?.node==='core:node'&&config.tool_alias?.npm==='npm:npm'&&Object.keys(config.tool_alias).length===2,'MISE_ALIASES');
-  assert(Object.keys(config.settings??{}).every(k=>['lockfile','lockfile_platforms','node'].includes(k))&&config.settings.node?.compile===false,'MISE_SETTINGS');
-  assert(Object.values(config.tools).every(v=>typeof v==='string'&&(v==='latest'||semver.valid(v))),'MISE_TOOL_OPTIONS');
-  assert(lock.lockfile_version===3&&Object.keys(lock.tools??{}).sort().join(',')==='node,npm','MISE_LOCK_SCOPE');
-  const node=lock.tools.node,npm=lock.tools.npm;assert(node.length===1&&npm.length===1,'TOOL_VERSIONS');
-  const n=node[0],p=npm[0];assert(semver.valid(n.version)&&n.backend==='core:node'&&semver.valid(p.version)&&p.backend==='npm:npm','TOOL_BACKENDS');
+  const {node:n,npm:p,toolPath}=privateNodeTools(parsed['mise.toml'],parsed['mise.lock']);
   const knownRelease=supplier.nodeReleases.find(x=>x.version==='v'+n.version);assert(knownRelease,'NODE_RELEASE_UNKNOWN');
   const sums=(await publicBytes(`https://nodejs.org/dist/v${n.version}/SHASUMS256.txt`)).toString();
   const platforms=Object.fromEntries(Object.entries(n).filter(([key])=>key.startsWith('platforms.')).map(([key,value])=>[key.slice(10),value]));
@@ -95,7 +106,6 @@ export async function scanTools({workspace,entries,blob,input,output,documents,r
   assert(Object.keys(platforms).length===2,'NODE_PLATFORMS');
   const versions=miseVersions(documents,requiredWorkflow);
   for(const version of versions)await github(`/repos/jdx/mise/releases/tags/v${version}`,env.GH_TOKEN);
-  const toolPath=`.mise/locks/npm/${p.version}`;assert(p.aube?.path===toolPath,'NPM_LOCK_PATH');
   const meta=JSON.parse((await publicBytes(`https://registry.npmjs.org/npm/${p.version}`)).toString());
   const integrity=npmToolLock(blob(workspace,entries,toolPath+'/package.json').toString(),
     blob(workspace,entries,toolPath+'/aube-lock.yaml').toString(),p.version,meta);

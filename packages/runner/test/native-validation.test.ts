@@ -506,8 +506,10 @@ it('re-reads only the chosen completed run attempt while its jobs reach a termin
 it('keeps registered settings and supplier lock metadata in organizational checks',async()=>{
   const {requiresProductCI}=await script('validation-input');
   const admin={workflow:'.github/workflows/settings-sync.yml'};
-  const files=[admin.workflow,'safe-settings/settings.yml','.mise/locks/npm/12.2.3/package.json'];
+  const files=[admin.workflow,'safe-settings/settings.yml','.mise/locks/npm/12.2.3/package.json',
+    '.mise/locks/npm-npm/12.2.3/aube-lock.yaml'];
   expect(requiresProductCI(files,'private-administrator',admin)).toBe(false);
+  expect(requiresProductCI([...files,'.mise/locks/npm-npm/12.2.3/install.js'],'private-administrator',admin)).toBe(true);
   expect(requiresProductCI([...files,'server/main.go'],'private-administrator',admin)).toBe(true);
 });
 it('accepts a valid release pause list only as an ordinary administrator Git file',async()=>{
