@@ -48,6 +48,7 @@ const adoptedConditionalDigests = [
   '5c4b14554ed6ad7729b8c13c7e8daedff23dba36bb83fa0e22319a70aa493763', // linked usernames and numeric IDs
   'e7d54160c3c6811e223ad17b8d2d3284cd9b9e11ddf2d87dae3b8e846b839bb0', // linked usernames
   '32f8161dd870792f49e6fb935c10566716f1ac24ef6813f28446a3f9bc3e8ae4', // project title and version-specific changes
+  '58eb6659c0394dddbbcafc572cb4af972293ee894a354a0bed8b9cd52ab7ee60', // fullwidth colon after inline titles
 ];
 const showsReleaseContributorIds = (template: string): boolean => template.includes('{{id}}');
 
@@ -132,7 +133,7 @@ export function parseConditionalNotes(markdown: string, allowAcquisition = false
     const title = leading.children[0].value.trim();
     const body = markdown.slice(leading.position!.end.offset, node.position!.end.offset);
     const description = body.slice(1).trim();
-    if (!body.startsWith('。') || !title || /[\r\n*_[\]`\\]/.test(title) || !description || /\r?\n/.test(description))
+    if (!/^[：。]/u.test(body) || !title || /[\r\n*_[\]`\\]/.test(title) || !description || /\r?\n/.test(description))
       fail('release item needs a one-line description after its title');
     last = { title, description };
     (sections[current] ??= []).push(last);
@@ -289,6 +290,34 @@ const rawFields: Record<string, readonly string[]> = {
   example: ['content'],
 };
 
+function descriptionAfterColon(value: string): string {
+  let text = value.trimStart();
+  while (text.startsWith('&')) {
+    const reference = /^&#?[a-z0-9]+;/i.exec(text)?.[0];
+    if (!reference) break;
+    const node = parser.parse(reference).children[0];
+    if (node?.type !== 'paragraph' || node.children[0]?.type !== 'text' || node.children[0].value.trim()) break;
+    text = text.slice(reference.length).trimStart();
+  }
+  if (!text) fail('release item needs a one-line description after its title');
+  return text;
+}
+
+function notesForTemplate(template: string, notes: ConditionalNotes): ConditionalNotes {
+  // Historical templates must reproduce the exact text that was reviewed.
+  if (!template.includes('**{{title}}**：')) return notes;
+  const result = structuredClone(notes);
+  const sections = [result.requiredActions, result.highlights, ...Object.values(result.changes ?? {}),
+    result.compatibility, result.acquisition, result.knownLimitations];
+  for (const section of sections) {
+    for (const item of section?.items ?? []) {
+      if ('instruction' in item) item.instruction = descriptionAfterColon(item.instruction);
+      else item.description = descriptionAfterColon(item.description);
+    }
+  }
+  return result;
+}
+
 export function renderConditionalNotes(template: string, notes: ConditionalNotes, sourceLink: { label: string; url: string },
   contributors: readonly ReleaseContributor[]): string {
   const used = new Set<string>();
@@ -321,7 +350,7 @@ export function renderConditionalNotes(template: string, notes: ConditionalNotes
   if (required.some(key => !used.has(key))) fail('conditional template omits a required field');
   httpsLink(sourceLink.url);
   const output = Mustache.render(template, {
-    ...notes, sourceLink, hasContributors: contributors.length > 0, contributors,
+    ...notesForTemplate(template, notes), sourceLink, hasContributors: contributors.length > 0, contributors,
   }).trimEnd() + '\n';
   const headings = parser.parse(output).children.flatMap(node =>
     node.type === 'heading' && node.depth === 2 ? [node.children.map(child => child.type === 'text' ? child.value : '').join('')] : []);

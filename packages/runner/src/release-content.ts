@@ -199,7 +199,7 @@ const officialCandidateConstraints = (withMaintainer: boolean) => [
     (withMaintainer
       ? '按仓库维护规则决定谁最先需要知道什么。规则要求先交代主变化时，必须写进 summary 或 highlights，使它显示在分类条目之前。成功、失败或可选操作有不同后果时，在同一条目分别留下材料支持的条件和下一步。'
       : 'summary 与 highlights 可择一使用，也可都省略。') +
-    '其余栏目的 textZh 写成“**短标题**。具体说明”，标题和说明在同一行。requiredActions 的短标题写实际受影响的使用者。',
+    '其余栏目的 textZh 写成“**短标题**：具体说明”，中文全角冒号后直接接同一行的说明。requiredActions 的短标题写实际受影响的使用者。',
   '链接使用有依据的公开 HTTPS 地址。同仓源码及工作流引用使用本版标签或对应的固定提交。当前候选阶段尚未核定单件发行附件，省略这些附件的下载直链。',
   '每段 textZh 的 UTF-8 长度上限为 2,048 字节，完整 JSON 上限为 12,288 字节。',
 ].join('\n\n');
