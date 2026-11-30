@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Octokit } from '@octokit/rest';
 import apiVersion from '../config/github-api.json' with { type: 'json' };
-import { subscriptionClient } from './subscription-model.mjs';
+import { deferClassification, subscriptionClient } from './subscription-model.mjs';
 import { nativeReleaseApp } from '../packages/runner/dist/index.js';
 import { authenticatedBotIdentityTransport } from './steward-bot-identity.mjs';
 
@@ -148,8 +148,13 @@ async function main(env) {
   const target = impactTarget(await app.readPullDelivery(inputs.delivery));
   if (!target) return;
   const sdk = subscriptionClient(env.STEWARD_MODEL_TOKEN);
-  const outcome = await app.forRepository(target.repositoryId, token => classifyPull(target, impactIO(target, token), input=>sdk.call('classify',input)),'release-label');
-  process.stdout.write('Release impact classification: ' + outcome + '\n');
+  try {
+    const outcome = await app.forRepository(target.repositoryId, token => classifyPull(target, impactIO(target, token), input=>sdk.call('classify',input)),'release-label');
+    process.stdout.write('Release impact classification: ' + outcome + '\n');
+  } catch(error) {
+    if(['WAIT_AUTH','WAIT_QUOTA'].includes(error.message))await deferClassification(env.STEWARD_MODEL_TOKEN,inputs);
+    throw error;
+  }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
   main(process.env).catch(error => {

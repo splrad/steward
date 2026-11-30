@@ -64,3 +64,26 @@ it('model jobs no longer grant repository Copilot request permission', async () 
   }
   expect(consumers).toEqual([]);
 });
+
+it('claims each deferred delivery before dispatch and requeues only definite refusal',async()=>{
+  const {resumePending}=await import(new URL('../../../scripts/subscription-model.mjs',import.meta.url).href);
+  const delivery='883b6bea-5f15-4e06-a661-151c7a00cf45', group='f'.repeat(64);
+  const check={id:1,app:{id:4243096},head_sha:'93e8eaa278419b8b9b5ba7178f1f1317b7f91882',
+    name:'Deferred PR release classification',status:'in_progress',external_id:delivery,output:{summary:group}};
+  for(const status of [200,403,503]){
+    const calls:string[]=[];
+    const github={paginate:async()=>[check,{...check,id:2},{...check,app:{id:1}}],
+      rest:{checks:{listForRef:()=>{},update:async()=>{calls.push('reserve');},create:async()=>{calls.push('pending');}}}};
+    const central={rest:{actions:{createWorkflowDispatch:async(request:any)=>{
+      expect(request.inputs).toEqual({delivery,group});expect(request.ref).toBe('main');calls.push('dispatch');
+      if(status!==200)throw Object.assign(Error(),{status});
+    }}}};
+    if(status===200){
+      expect(await resumePending(github,central)).toBe(1);
+      expect(calls).toEqual(['reserve','dispatch','reserve']);
+    }else{
+      await expect(resumePending(github,central)).rejects.toThrow('DISPATCH_UNCONFIRMED');
+      expect(calls).toEqual(status===403?['reserve','dispatch','pending']:['reserve','dispatch']);
+    }
+  }
+});

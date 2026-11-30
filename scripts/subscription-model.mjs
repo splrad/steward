@@ -23,10 +23,14 @@ export function encodeInput(input) {
 
 // The private installation token can dispatch jobs and stage chunks as private checks.
 // The payload never enters a public workflow input, artifact, or log.
-export function subscriptionClient(token) {
+function privateClient(token) {
   if (!token) throw Error('WAIT_AUTH');
-  const github = new Octokit({auth:token,request:{headers:{'x-github-api-version':apiVersion.version}},
+  return new Octokit({auth:token,request:{headers:{'x-github-api-version':apiVersion.version}},
     log:{debug(){},info(){},warn(){},error(){}}});
+}
+
+export function subscriptionClient(token) {
+  const github=privateClient(token);
   async function preflight() {
     const {data} = await github.rest.repos.get(repository);
     if (data.id !== 1477727154 || !data.private || data.archived || data.disabled) throw Error('WAIT_AUTH');
@@ -96,4 +100,45 @@ export function subscriptionQualityClient(token) {
     const result = await client.call('quality',qualityBatchInput(segments));
     return {items:validateQualityOutput(JSON.parse(result.text),segments),model:result.model,usage:result.usage};
   }};
+}
+
+const pendingName='Deferred PR release classification';
+export function classificationLocator({delivery,group}){
+  if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(delivery) || !/^[a-f0-9]{64}$/.test(group))
+    throw Error('INVALID_CLASSIFICATION_LOCATOR');
+  return {delivery,group};
+}
+
+export async function deferClassification(token,inputs){
+  return deferOn(privateClient(token),inputs);
+}
+async function deferOn(github,inputs){
+  const locator=classificationLocator(inputs);
+  await github.rest.checks.create({...repository,name:pendingName,head_sha:anchor,
+    external_id:locator.delivery,status:'in_progress',output:{title:pendingName,summary:locator.group}});
+}
+
+export async function resumeClassifications(privateToken,dispatchToken){
+  return resumePending(privateClient(privateToken),privateClient(dispatchToken));
+}
+export async function resumePending(github,central){
+  const checks=await github.paginate(github.rest.checks.listForRef,{...repository,ref:anchor,check_name:pendingName,
+    app_id:4243096,filter:'all',per_page:100,status:'in_progress'});
+  const seen=new Set();
+  for(const check of checks){
+    if(check.app?.id!==4243096||check.head_sha!==anchor||check.name!==pendingName||check.status!=='in_progress') continue;
+    const inputs=classificationLocator({delivery:check.external_id,group:check.output?.summary});
+    // Claim before sending. If the dispatch response is lost a maintainer can reconcile by delivery.
+    await github.rest.checks.update({...repository,check_run_id:check.id,status:'completed',conclusion:'neutral',
+      output:{title:'PR classification retry reserved',summary:inputs.group}});
+    if(seen.has(inputs.delivery))continue;
+    seen.add(inputs.delivery);
+    try{
+      await central.rest.actions.createWorkflowDispatch({owner:'splrad',repo:'steward',workflow_id:'pr-release-impact.yml',ref:'main',inputs});
+    }catch(error){
+      if([401,403,404,409,422,429].includes(error.status))await deferOn(github,inputs);
+      throw Error('CLASSIFICATION_RETRY_DISPATCH_UNCONFIRMED');
+    }
+  }
+  return seen.size;
 }
