@@ -125,14 +125,17 @@ export async function actionsInventory(text,token,workflowPath){
   assert(entries.length>0,'ACTIONS_EMPTY');return entries;
 }
 export function checkModelManifest(manifest,lock){
+  const record=value=>value!==null && typeof value==='object' && !Array.isArray(value);
+  assert(record(manifest) && record(lock) && record(lock.packages),'MODEL_MANIFEST');
   const root=lock.packages?.[''];
-  assert(manifest.private===true && manifest.name==='@splrad/steward-model-jobs' && root?.name===manifest.name &&
+  assert(record(root) && manifest.private===true && manifest.name==='@splrad/steward-model-jobs' && root.name===manifest.name &&
     root.version===manifest.version && !manifest.workspaces && !manifest.bundleDependencies && !manifest.bundledDependencies,'MODEL_MANIFEST');
   for(const field of ['dependencies','devDependencies','optionalDependencies','peerDependencies']){
-    const declared=manifest[field]??{}, locked=root[field]??{};
-    assert(Object.keys(declared).length===Object.keys(locked).length && Object.entries(declared).every(([name,spec])=>{
+    const declared=Object.hasOwn(manifest,field)?manifest[field]:{};
+    const locked=Object.hasOwn(root,field)?root[field]:{};
+    assert(record(declared) && record(locked) && Object.keys(declared).length===Object.keys(locked).length && Object.entries(declared).every(([name,spec])=>{
       const entry=lock.packages['node_modules/'+name];
-      return typeof spec==='string' && locked[name]===spec && entry &&
+      return typeof spec==='string' && locked[name]===spec && record(entry) &&
         (entry.name===undefined || entry.name===name) && semver.satisfies(entry.version,spec);
     }),'MODEL_NPM_DECLARATION');
   }

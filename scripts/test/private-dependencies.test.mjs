@@ -621,6 +621,10 @@ test('model scanner requires matching declarations and installed lock entries',(
   const pkg={name:'@splrad/steward-model-jobs',private:true,version:'1',dependencies:{sample:'1.0.0'}};
   const lock={packages:{'':{...pkg},'node_modules/sample':{version:'1.0.0'}}};
   checkModelManifest(pkg,lock);
+  for(const invalid of [null,false,0,'',[]]){
+    assert.throws(()=>checkModelManifest({...pkg,peerDependencies:invalid},lock),/MODEL_NPM_DECLARATION/);
+    assert.throws(()=>checkModelManifest(pkg,{packages:{...lock.packages,'':{...pkg,peerDependencies:invalid}}}),/MODEL_NPM_DECLARATION/);
+  }
   const range={...pkg,dependencies:{sample:'^1.0.0'}};
   checkModelManifest(range,{packages:{...lock.packages,'':range}});
   for(const spec of ['^2.0.0','file:../sample','git+https://example.invalid/sample.git','latest']){
