@@ -16,7 +16,10 @@ it('uses platform workflow provenance and readonly validation jobs',async()=>{
     if(step.with?.path==='target'){expect(step.with.ref).toBe(id==='scope'
       ? '${{ github.event.pull_request.head.sha || github.sha }}'
       : '${{ needs.scope.outputs.head }}');expect(step.with['fetch-depth']).toBe(0);}
-    if(step.run)expect(step.run).not.toContain('${{');
+    if(step.run){
+      expect(step.run).not.toContain('${{');
+      expect(step.run).not.toContain('configuration-authorization.mjs');
+    }
   }
   expect(d.permissions).toEqual({contents:'read','pull-requests':'read'});
   const triggers={pull_request:{types:['opened','synchronize','reopened']},push:{branches:['**']}};

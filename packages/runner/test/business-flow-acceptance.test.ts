@@ -32,10 +32,10 @@ test('workflow keeps one gated consumer and plan values out of public dispatch i
   assert.deepEqual(Object.keys(w.on),['workflow_dispatch']);assert.equal(w.on.workflow_dispatch.inputs.authorize.default,false);
   assert.deepEqual(Object.keys(w.on.workflow_dispatch.inputs).sort(),['approved_plan_sha256','approved_sha','authorize','consumer']);
   for(const gate of ['github.run_attempt == 1','inputs.authorize','inputs.approved_sha == github.sha','github.workflow_sha == github.sha'])assert.ok(j.if.includes(gate));
-  assert.equal(j.permissions['copilot-requests'],'write');assert.equal(w.permissions['copilot-requests'],undefined);
-  const consumers=j.steps.filter(s=>s.env?.STEWARD_COPILOT_TOKEN);assert.equal(consumers.length,1);
-  assert.equal(consumers[0].env.STEWARD_COPILOT_TOKEN,'${{ github.token }}');assert.equal(consumers[0].env.STEWARD_ACCEPTANCE_PLAN,'${{ secrets.STEWARD_E10_ACCEPTANCE_PLAN }}');
-  for(const step of j.steps.filter(s=>s!==consumers[0]))assert.doesNotMatch(JSON.stringify(step),/secrets\./);
+  assert.equal(j.permissions['copilot-requests'],undefined);assert.equal(w.permissions['copilot-requests'],undefined);
+  const consumers=j.steps.filter(s=>s.env?.STEWARD_MODEL_TOKEN);assert.equal(consumers.length,1);
+  assert.equal(consumers[0].env.STEWARD_MODEL_TOKEN,'${{ steps.model-token.outputs.token }}');assert.equal(consumers[0].env.STEWARD_ACCEPTANCE_PLAN,'${{ secrets.STEWARD_E10_ACCEPTANCE_PLAN }}');
+  for(const step of j.steps.filter(s=>s!==consumers[0] && s.id!=='model-token'))assert.doesNotMatch(JSON.stringify(step),/secrets\./);
 });
 
 test('changed PR or store snapshot stops the actual acceptance entry before cache save and model execution',async()=>{
@@ -58,13 +58,13 @@ test('rechecks approved base and full sources after generation before publishing
     const repository={id:1,full_name:'test/product',default_branch:'main',private:true};
     const source={sourceCommentId:'review:1',sourceCommit:sha,sourceUrl:'https://github.com/test/product/pull/1',severity:'P1',bodyMarkdown:'Check input.',updatedAt:'2026-11-07T00:00:00Z'};
     vi.doMock('../../../scripts/quality-language-summary.mjs',()=>({
+        subscriptionQualityClient:()=>({preflight:async()=>({status:'READY'}),call:async segments=>{calls++;return {model:'fake',usage:null,items:segments.map(({bodyMarkdown,...item})=>({...item,problemZh:'检查输入。',impactZh:'原文未说明',suggestionZh:'原文未说明'}))};}}),
       qualityNativeIO:()=>({get:async(path)=>({value:path.endsWith('/pulls/1')?{number:1,state:'open',head:{sha},base:{repo:{id:1},ref:changed==='pr-base-before'||changed==='pr-base-after'&&calls>0?'other':'main',sha:changed==='pr-base-sha'? 'b'.repeat(40):sha}}:path.includes('/git/ref/')?{object:{sha:changed==='base'&&calls>0&&path.endsWith('/main')?'b'.repeat(40):sha}}:{...repository,archived:false,disabled:false}})}),
       openQualityStore:async()=>({snapshot:{head:sha},cache:()=>null,forPull:()=>({save:async()=>({commit:sha})})}),
     }));
     vi.doMock('../dist/index.js',async()=>{
       const real=await vi.importActual('../dist/index.js');
       return {...real,collectQualitySources:async()=>{reads++;if(changed.startsWith('empty'))return [];return [changed==='source'&&calls>0?{...source,bodyMarkdown:'Changed input.'}:source];},
-        copilotQualityClient:()=>({preflight:async()=>({status:'READY'}),call:async segments=>{calls++;return {model:'fake',usage:null,items:segments.map(({bodyMarkdown,...item})=>({...item,problemZh:'检查输入。',impactZh:'原文未说明',suggestionZh:'原文未说明'}))};}}),
         publishQualityCheck:async()=>{published++;return {pending:0,complete:1};}};
     });
     const p={...plan,kind:'quality',maxRequests:changed==='empty-zero'?0:1,repository,pr:1,head:sha,sources:[{kind:'review',id:2,login:'quality'}],governanceAppId:2,configVersion:'v1',sourceSetDigest:digest(JSON.stringify([source]))};
@@ -80,13 +80,13 @@ test('controlled zero-call stop persists pending input and resumes once without 
   const repository={id:1,full_name:'test/product',default_branch:'main',private:true};
   const source={sourceCommentId:'review:1',sourceCommit:sha,sourceUrl:'https://github.com/test/product/pull/1',severity:'P1',bodyMarkdown:'Check input.',updatedAt:'2026-11-07T00:00:00Z'};
   vi.doMock('../../../scripts/quality-language-summary.mjs',()=>({
+      subscriptionQualityClient:()=>({preflight:async()=>({status:'READY'}),call:async segments=>{calls++;return {model:'fake',usage:null,items:segments.map(({bodyMarkdown,...item})=>({...item,problemZh:'检查输入。',impactZh:'原文未说明',suggestionZh:'原文未说明'}))};}}),
     qualityNativeIO:()=>({get:async(path)=>({value:path.endsWith('/pulls/1')?{number:1,state:'open',head:{sha},base:{repo:{id:1},ref:'main',sha}}:path.includes('/git/ref/')?{object:{sha}}:{...repository,archived:false,disabled:false}})}),
     openQualityStore:async()=>({snapshot:{head:sha},cache:()=>cache,forPull:()=>({save:async(value)=>{cache=JSON.parse(JSON.stringify(value));return {commit:sha};}})}),
   }));
   vi.doMock('../dist/index.js',async()=>{
     const real=await vi.importActual('../dist/index.js');
     return {...real,collectQualitySources:async()=>[source],
-      copilotQualityClient:()=>({preflight:async()=>({status:'READY'}),call:async segments=>{calls++;return {model:'fake',usage:null,items:segments.map(({bodyMarkdown,...item})=>({...item,problemZh:'检查输入。',impactZh:'原文未说明',suggestionZh:'原文未说明'}))};}}),
       publishQualityCheck:async(_context,value)=>{checkWrites++;return real.renderQualitySummary(value);}};
   });
   const p={...plan,kind:'quality',maxRequests:0,expectControlledStop:true,repository,pr:1,head:sha,sources:[{kind:'review',id:2,login:'quality'}],governanceAppId:2,configVersion:'v1',sourceSetDigest:digest(JSON.stringify([source]))};

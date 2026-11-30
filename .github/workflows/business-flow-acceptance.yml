@@ -29,10 +29,9 @@ jobs:
   acceptance:
     if: github.repository == 'splrad/steward' && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.authorize && inputs.approved_sha == github.sha && github.workflow_sha == github.sha
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 58
     permissions:
       contents: read
-      copilot-requests: write
     environment:
       name: steward-release-notes
       deployment: false
@@ -46,7 +45,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.11.16
           install_args: --locked
           cache: false
           env: false
@@ -54,12 +53,21 @@ jobs:
       - name: Install locked tools without credentials
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npm ci --prefix tools/quality-language --ignore-scripts --no-audit --no-fund
-          npm run verify:runtime --prefix tools/quality-language
+      - name: Issue private model job token
+        id: model-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liuSr0qd4WLJdZhH
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: splrad
+          repositories: steward-model-jobs
+          permission-actions: write
+          permission-checks: write
+          permission-contents: read
       - name: Execute approved single consumer
         env:
           STEWARD_APP_PRIVATE_KEY: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
-          STEWARD_COPILOT_TOKEN: ${{ github.token }}
+          STEWARD_MODEL_TOKEN: ${{ steps.model-token.outputs.token }}
           STEWARD_ACCEPTANCE_PLAN: ${{ secrets.STEWARD_E10_ACCEPTANCE_PLAN }}
           APPROVED_PLAN_SHA256: ${{ inputs.approved_plan_sha256 }}
           AUTHORIZE_BUSINESS_ACCEPTANCE: ${{ inputs.authorize }}
