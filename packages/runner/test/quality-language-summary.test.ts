@@ -123,9 +123,13 @@ it('claims at most ten findings per PR per wake and resumes the remaining findin
 it('workflow uses one Environment, reviewed SHA, targeted event and credential-free install',async()=>{
   const workflow=YAML.parse(await readFile('.github/workflows/quality-language-summary.yml','utf8'));
   expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);expect(workflow.concurrency.queue).toBe('max');
-  const job=workflow.jobs['quality-summary'];expect(job['timeout-minutes']).toBe(20);expect(job.environment.name).toBe('steward-release-notes');
+  const job=workflow.jobs['quality-summary'];expect(job['timeout-minutes']).toBe(58);expect(job.environment.name).toBe('steward-release-notes');
   expect(job.steps[0].with.ref).toBe('${{ github.workflow_sha }}');expect(job.steps[2].env).toBeUndefined();
-  expect(job.steps[3].env.STEWARD_COPILOT_TOKEN).toBe('${{ github.token }}');
+  const writer=job.steps.find((s:any)=>s.id==='model-token');
+  expect(writer.with).toMatchObject({repositories:'steward-model-jobs','permission-actions':'write','permission-checks':'write'});
+  expect(job.permissions).toEqual({contents:'read'});
+  const summarize=job.steps.find((s:any)=>s.run==='node scripts/quality-language-summary.mjs');
+  expect(summarize.env.STEWARD_MODEL_TOKEN).toBe('${{ steps.model-token.outputs.token }}');
 });
 it('accepts only a registered public target and exact PR/head locator',async()=>{
   const {qualityTarget}=await import(pathToFileURL(resolve('scripts/quality-language-summary.mjs')).href);
