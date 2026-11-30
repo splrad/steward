@@ -23,6 +23,7 @@ const validation = YAML.parse(await readFile(new URL('../../.github/workflows/pr
 const nativeInstall = validation.jobs.dependency.steps.find(step => step.id === 'settings-mise');
 function syncFixture() {
   return {jobs:{sync:{'runs-on':validation.jobs.dependency['runs-on'],steps:[
+    {uses:'actions/checkout@'+SHA,with:{ref:'${{ github.workflow_sha }}'}},
     {uses:nativeInstall.uses,env:{MISE_SAFE:'1',MISE_NODE_COMPILE:'false'},with:{version:'2026.11.15',env:false}},
     {run:'npm ci','working-directory':'.safe-settings-code'},
     {run:'npm run full-sync','working-directory':'.safe-settings-code'},
@@ -34,18 +35,18 @@ test('settings sync resolves installer and npm consumer filters with Actions pre
   const doc = syncFixture(), job = doc.jobs.sync;
   doc.env = {MISE_ENABLE_TOOLS:'node',MISE_DISABLE_TOOLS:'unused'};
   job.env = {MISE_ENABLE_TOOLS:'node,npm:npm'};
-  Object.assign(job.steps[0].env,{MISE_ENABLE_TOOLS:'node,npm'});
-  job.steps[2].env = {MISE_ENABLE_TOOLS:''};
+  Object.assign(job.steps[1].env,{MISE_ENABLE_TOOLS:'node,npm'});
+  job.steps[3].env = {MISE_ENABLE_TOOLS:''};
   const profile = syncMiseProfile(workflowBytes(doc));
   assert.deepEqual(profile.filters,{MISE_ENABLE_TOOLS:'node,npm',MISE_DISABLE_TOOLS:'unused'});
   assert.deepEqual(profile.consumers.map(c=>c.filters.MISE_ENABLE_TOOLS),['node,npm:npm','']);
   assert.ok(profile.consumers.every(c=>c.directory==='.safe-settings-code' && c.filters.MISE_DISABLE_TOOLS==='unused'));
   assert.equal(profile.args,'--locked');
   assert.deepEqual(syncMiseProfile(workflowBytes(syncFixture())).consumers,[{directory:'.safe-settings-code',filters:{}}]);
-  job.steps[2].env.MISE_ENABLE_TOOLS='${{ inputs.tools }}';
+  job.steps[3].env.MISE_ENABLE_TOOLS='${{ inputs.tools }}';
   assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/LITERAL_FILTER/);
   const shellFilter = syncFixture();
-  shellFilter.jobs.sync.steps[2].run = 'MISE_ENABLE_TOOLS=node,npm npm run full-sync';
+  shellFilter.jobs.sync.steps[3].run = 'MISE_ENABLE_TOOLS=node,npm npm run full-sync';
   assert.throws(()=>syncMiseProfile(workflowBytes(shellFilter)),/declare tool filters/);
 });
 
@@ -65,30 +66,30 @@ test('settings runtime stages exact tool blobs for version, lock and filter chan
     const env = {GITHUB_ENV:root+'-env',GITHUB_OUTPUT:root+'-output'};
     const result = await prepareSettingsMise({changes,workflow:syncWorkflow,baseWorkflow:workflowBytes(base),
       readHead:path=>path===syncWorkflow ? workflowBytes(head) : files.get(path),
-      config,lock:{lockfile_version:3},node,npm,root,env});
+      config,lock:{lockfile_version:3},node,npm,root,env,contract:policy.administrators[0]});
     return {result,root,env};
   }
   assert.equal((await prepare(['README.md'])).result,undefined);
   assert.equal((await prepare([syncWorkflow],head=>{head.name='New display name';})).result,undefined);
   const earlyNpm = head => {
     const steps = head.jobs.sync.steps;
-    steps.unshift(steps.splice(1,1)[0]);
+    steps.unshift(steps.splice(2,1)[0]);
   };
   await assert.rejects(prepare([syncWorkflow],earlyNpm),/NPM_BEFORE_INSTALL/);
   await assert.rejects(prepare(['mise.lock'],earlyNpm),/NPM_BEFORE_INSTALL/);
-  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[0].if='${{ inputs.install }}';}),/CONDITIONAL_INSTALL/);
+  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[1].if='${{ inputs.install }}';}),/CONDITIONAL_INSTALL/);
   await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.extra={steps:[{run:'npm ci'}]};}),/NPM_WITHOUT_INSTALL/);
   await assert.rejects(prepare([syncWorkflow],head=>{head.env={MISE_CONFIG_FILE:'alternate.toml'};}),/UNSUPPORTED_ENV_MISE_CONFIG_FILE/);
-  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[2].env={MISE_ENV:'staging'};}),/UNSUPPORTED_ENV_MISE_ENV/);
-  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[2].env={MISE_LOCKED:'false'};}),/ENV_MISE_LOCKED/);
-  const bump = await prepare([syncWorkflow],head=>{head.jobs.sync.steps[0].with.version='2026.11.16';});
+  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[3].env={MISE_ENV:'staging'};}),/UNSUPPORTED_ENV_MISE_ENV/);
+  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[3].env={MISE_LOCKED:'false'};}),/ENV_MISE_LOCKED/);
+  const bump = await prepare([syncWorkflow],head=>{head.jobs.sync.steps[1].with.version='2026.11.16';});
   assert.equal(bump.result.mise,'2026.11.16');
   assert.ok((await readFile(bump.env.GITHUB_ENV,'utf8')).split('\n').includes('MISE_TRUSTED_CONFIG_PATHS='+join(bump.root,'project')));
   const filtered = await prepare([syncWorkflow],head=>{head.jobs.sync.env={MISE_ENABLE_TOOLS:'node,npm'};});
   assert.match(await readFile(filtered.env.GITHUB_ENV,'utf8'),/^MISE_ENABLE_TOOLS=node,npm$/m);
-  const consumer = await prepare([syncWorkflow],head=>{head.jobs.sync.steps[2].env={MISE_DISABLE_TOOLS:'npm:npm'};});
+  const consumer = await prepare([syncWorkflow],head=>{head.jobs.sync.steps[3].env={MISE_DISABLE_TOOLS:'npm:npm'};});
   assert.equal(JSON.parse(await readFile(join(consumer.root,'plan.json'),'utf8')).profile.consumers.length,2);
-  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[0].uses='jdx/mise-action@'+OTHER;}),/ACTION_MISMATCH/);
+  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[1].uses='jdx/mise-action@'+OTHER;}),/ACTION_MISMATCH/);
   for (const [path,bytes] of files) {
     const build = await prepare([path]);
     assert.equal(build.result.version,npm.version);
@@ -111,16 +112,16 @@ test('npm with shell separators or no arguments still requires a successful inst
     assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/NPM_BEFORE_INSTALL/,run);
   }
   const doc=syncFixture();
-  doc.jobs.sync.steps[2].if='${{ always() }}';
+  doc.jobs.sync.steps[3].if='${{ always() }}';
   assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/CONDITIONAL_INSTALL/);
-  delete doc.jobs.sync.steps[2].if;
-  doc.jobs.sync.steps[2].env={Path:'/opt/other/bin'};
+  delete doc.jobs.sync.steps[3].if;
+  doc.jobs.sync.steps[3].env={Path:'/opt/other/bin'};
   assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/PATH_OVERRIDE/);
-  delete doc.jobs.sync.steps[2].env;
+  delete doc.jobs.sync.steps[3].env;
   doc.env={PATH:'/opt/node/bin'};
   assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/PATH_OVERRIDE/);
   delete doc.env;
-  doc.jobs.sync.steps.splice(1,0,{run:'echo /opt/node/bin >> "$GITHUB_PATH"'});
+  doc.jobs.sync.steps.splice(2,0,{run:'echo /opt/node/bin >> "$GITHUB_PATH"'});
   assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/PATH_OVERRIDE/);
 });
 
@@ -128,24 +129,45 @@ test('sync consumers use a declared directory and the path prepared by the revie
   for (const run of ['NPM=npm; "$NPM" ci','/opt/tool/npm ci','node /opt/npm/bin/npm-cli.js ci']) {
     const doc=syncFixture(); doc.jobs.sync.steps.unshift({run});
     assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/NPM_BEFORE_INSTALL/,run);
-    doc.jobs.sync.steps.shift(); doc.jobs.sync.steps[2].run=run;
+    doc.jobs.sync.steps.shift(); doc.jobs.sync.steps[3].run=run;
     assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/DIRECT_NPM/,run);
   }
   for (const run of ['cd .safe-settings-code && npm ci','pushd sub && npm run sync','npm --prefix other ci','npm -C other ci']) {
-    const doc=syncFixture(); doc.jobs.sync.steps[2].run=run;
+    const doc=syncFixture(); doc.jobs.sync.steps[3].run=run;
     assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/DIRECT_NPM/,run);
   }
   const doc=syncFixture();
-  doc.jobs.sync.steps.splice(2,0,{uses:'actions/setup-node@'+SHA});
+  doc.jobs.sync.steps.splice(3,0,{uses:'actions/setup-node@'+SHA});
   assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/UNMODELED_ACTION/);
-  doc.jobs.sync.steps.splice(2,1);
+  doc.jobs.sync.steps.splice(3,1);
   doc.jobs.sync.steps.push({uses:'some/sync-action@'+SHA});
   assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/UNMODELED_ACTION/);
   doc.jobs.sync.steps.pop();
-  doc.jobs.sync.steps[0].env.MISE_DISABLE_TOOLS='npm:npm';
+  doc.jobs.sync.steps[1].env.MISE_DISABLE_TOOLS='npm:npm';
   const profile=syncMiseProfile(workflowBytes(doc));
   assert.equal(profile.filters.MISE_DISABLE_TOOLS,'npm:npm');
   assert.deepEqual(profile.consumers[0].filters,{});
+});
+
+test('sync uses the workflow commit and only reviewed preparations can change the runtime before npm',()=>{
+  const changes = [
+    root=>{root.with.ref='main';}, root=>{root.with.repository='other/repository';},
+    root=>{root.with['sparse-checkout']='some-file';}, root=>{root.with.path='.mise';}, root=>{root.if=false;},
+  ];
+  for (const change of changes) {
+    const doc=syncFixture(); change(doc.jobs.sync.steps[0]);
+    assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/SOURCE_CHECKOUT|WORKING_DIRECTORY/);
+  }
+  for (const run of ['mise use node@latest','mise install','mise --config-file other.toml ls','bash prepare.sh']) {
+    const doc=syncFixture(); doc.jobs.sync.steps.splice(2,0,{shell:'bash',run});
+    assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/UNMODELED_PREPARATION/,run);
+  }
+  const doc=syncFixture(), run='sha256sum package-lock.json';
+  doc.jobs.sync.steps.splice(2,0,{shell:'bash',run});
+  const contract={runtimePreparations:[{phase:'after-install',directory:'.',sha256:createHash('sha256').update(run).digest('hex')}]};
+  assert.doesNotThrow(()=>syncMiseProfile(workflowBytes(doc),contract));
+  doc.jobs.sync.steps[2].run+='\nmise install';
+  assert.throws(()=>syncMiseProfile(workflowBytes(doc),contract),/UNMODELED_PREPARATION/);
 });
 
 const reusableUse='splrad/steward/.github/workflows/product-release.yml@'+SHA;

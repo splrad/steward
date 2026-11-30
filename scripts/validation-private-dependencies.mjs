@@ -243,7 +243,7 @@ export async function main(env=process.env,resolveController=validationControlle
       await writeFile(join(output,'zizmor.json'),result.stdout);
       if(entries.some(e=>e.path==='mise.toml'||e.path==='mise.lock')){
         const settingsPull=!managedOnly&&side==='head'&&env.GITHUB_EVENT_NAME==='pull_request'
-          ? {changes:value.input.changedPaths,baseWorkflow,root:join(temporary,'settings-runtime')} : undefined;
+          ? {changes:value.input.changedPaths,baseWorkflow,root:join(temporary,'settings-runtime'),contract:item} : undefined;
         snapshot.tools=await scanTools({workspace,entries,blob,input,output,documents:workflowDocuments,requiredWorkflow:item.workflow,env,run,docker,image:policy.osvImage,github,supplier,settingsPull});
       }else{
         assert(managedOnly||(side==='base'&&!workflow),'HEAD_TOOL_INPUT_MISSING');snapshot.tools={};

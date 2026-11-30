@@ -10,6 +10,8 @@ Node 使用官方发行清单/校验和及 security-wg 公告；mise 使用供�
 
 管理员仓的 PR 改动 mise 版本、工具声明、工具锁或正式同步工作流的工具筛选时，`Dependency review` 会在空目录中用候选配置安装工具。在正式同步调用 npm 的各个工作目录和筛选条件下，检查会实际运行 npm，核对版本及 CLI 文件的真实路径。只有版本与锁文件一致、CLI 属于本次独立安装的 npm 才能通过。同步步骤使用直接的 npm 命令，工作目录写在 `working-directory`，工具筛选写在对应层级的 `env`。若改用自定义 Action 设置运行环境或在脚本里切换目录，需同步补充该执行方式的验证。安装失败见该步骤的日志，执行结果保存在 `private-dependency-evidence` 的 `settings-mise-runtime.json`。
 
+工具配置的根目录须检出正式同步工作流自身的提交。首次调用 npm 之前用于校验事件、应用上游依赖补丁的 shell 步骤，其脚本摘要、执行阶段和工作目录记录在管理员仓的 `runtimePreparations` 中。新增或调整准备步骤时，应核实它对工具选择的影响，再更新这份记录。
+
 新增 high/critical（包含 runtime/development/unknown）阻断。官方 Reporter 的公告次数预筛会忽略部分包版本变化，因此保留其报告，并对官方扫描事实按来源、包名、版本、公告 ID 和严重级别追加核对；不重写漏洞匹配。Actions/工具比较也保留严重级别变化。首次引入的上游依赖没有 base 时按新增处理；相同公告在新包版本上出现不能被旧公告 ID 消掉。许可证变化和未知仅报告，不创建许可白名单。缺 token、默认离线、未知严重级别、无包、来源不符、解析/网络错误、超时、不完整清单均失败。
 
 证据保存于私仓 `private-dependency-evidence` artifact（7天）：包含前置失败原因的摘要、供应商数据、base/head 扫描及许可证、zizmor 原始结果、原生 Reporter 新增结果和 summary。检查失败不解除规则、不改可见性或订阅。中央代码合并及 required workflow 来源提升必须分别完成；代码就绪不等于线上生效。

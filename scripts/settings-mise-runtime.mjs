@@ -33,6 +33,7 @@ function filters(env) {
   const fixed = {MISE_SAFE:['1','true'], MISE_NODE_COMPILE:['0','false'], MISE_LOCKED:['1','true']};
   for (const [key,value] of Object.entries(env)) {
     assert(key.toUpperCase() !== 'PATH', 'MISE_RUNTIME_PATH_OVERRIDE');
+    assert(!['BASH_ENV','ENV','SHELLOPTS','NODE_OPTIONS'].includes(key), 'MISE_RUNTIME_SHELL_OVERRIDE');
     if (!key.startsWith('MISE_') || filterKeys.includes(key)) continue;
     assert(Object.hasOwn(fixed,key), 'MISE_RUNTIME_UNSUPPORTED_ENV_'+key);
     assert(fixed[key].includes(String(value)), 'MISE_RUNTIME_ENV_'+key);
@@ -48,10 +49,10 @@ function filters(env) {
 }
 
 function directory(value = '.') {
-  assert(typeof value === 'string' && !/[\r\n]/.test(value) && (value === '.' ||
+  assert(typeof value === 'string' && !/[\r\n]/.test(value) && (value === './' ||
     /^(?:\.\/)?[.\w-]+(?:\/[.\w-]+)*$/.test(value)) && !value.split('/').includes('..')
     && !value.split('/').includes('.mise'), 'MISE_RUNTIME_WORKING_DIRECTORY');
-  return value;
+  return value.split('/').filter(part => part !== '.' && part !== '').join('/') || '.';
 }
 
 function actionBoolean(inputs, key, fallback) {
@@ -62,6 +63,24 @@ function actionBoolean(inputs, key, fallback) {
 
 function onlyKeys(record, keys) {
   return Object.keys(record ?? {}).every(key => keys.includes(key));
+}
+
+function requireSourceCheckout(steps, repository) {
+  const checkouts = steps.filter(step => /^actions\/checkout@[a-f0-9]{40}$/.test(step.uses ?? ''));
+  // A nested checkout must have a separate directory; tools come from the workflow's own root checkout.
+  const roots = checkouts.filter(step => {
+    const path = directory(step.with?.path);
+    assert(!path.includes('/') && !['.config','mise.toml','mise.lock','.tool-versions','package.json'].includes(path), 'MISE_RUNTIME_SOURCE_CHECKOUT');
+    return path === '.';
+  });
+  assert(roots.length === 1, 'MISE_RUNTIME_SOURCE_CHECKOUT');
+  const [root] = roots, inputs = root.with ?? {};
+  const own = inputs.repository === undefined || inputs.repository === repository ||
+    /^\$\{\{\s*github\.repository\s*\}\}$/.test(inputs.repository);
+  assert(own && /^\$\{\{\s*github\.workflow_sha\s*\}\}$/.test(inputs.ref) &&
+    ['true','success()','always()'].includes(when(root)) && String(root['continue-on-error'] ?? false) === 'false' &&
+    onlyKeys(inputs,['repository','ref','path','persist-credentials','fetch-depth','show-progress','clean']) &&
+    String(inputs.clean ?? true) === 'true', 'MISE_RUNTIME_SOURCE_CHECKOUT');
 }
 
 // Only the Node/npm records whose official archives the dependency scanner verified may be installed.
@@ -81,7 +100,7 @@ function runnableLock(config, lock, node, npm, graph) {
   }
 }
 
-export function syncMiseProfile(bytes) {
+export function syncMiseProfile(bytes, contract = {}) {
   const doc = YAML.parse(bytes.toString());
   const setups = Object.values(doc.jobs ?? {}).flatMap(job =>
     (job.steps ?? []).filter(step => miseAction.test(step.uses ?? '')).map(step => ({job, step})));
@@ -91,6 +110,7 @@ export function syncMiseProfile(bytes) {
   assert(job.container === undefined, 'MISE_RUNTIME_CONTAINER');
   assert(String(step['continue-on-error'] ?? false) === 'false', 'MISE_RUNTIME_INSTALL_FAILURE_IGNORED');
   const installedAt = job.steps.indexOf(step);
+  requireSourceCheckout(job.steps.slice(0,installedAt),contract.repository);
   const lastNpm = job.steps.findLastIndex(callsNpm);
   const beforeNpm = job.steps.slice(0,lastNpm+1);
   assert(job.steps.every((candidate,index) => !candidate.uses || candidate === step ||
@@ -102,6 +122,15 @@ export function syncMiseProfile(bytes) {
   // Shell writes can persist into later steps through GITHUB_ENV. Keep the filter visible to both runs.
   assert(!runBeforeNpm.some(run => /\bMISE_[A-Z0-9_]+\s*(?:\+?=|<<)|\b(?:export|unset)\s+MISE_[A-Z0-9_]+\b/.test(run)),
     'MISE_RUNTIME_FILTER: declare tool filters and mise configuration in workflow, job or step env');
+  for (const [index, candidate] of beforeNpm.entries()) {
+    if (typeof candidate.run !== 'string' || callsNpm(candidate)) continue;
+    const digest = createHash('sha256').update(candidate.run.trimEnd()).digest('hex');
+    const cwd = directory(candidate['working-directory'] ?? job.defaults?.run?.['working-directory'] ?? doc.defaults?.run?.['working-directory']);
+    const phase = index < installedAt ? 'before-install' : 'after-install';
+    assert(candidate.shell === 'bash' && !Object.keys(candidate.env ?? {}).length &&
+      contract.runtimePreparations?.some(p => p.sha256 === digest && p.directory === cwd && p.phase === phase),
+      'MISE_RUNTIME_UNMODELED_PREPARATION: review the step before using it to prepare the sync toolchain');
+  }
   const jobEnv = {...doc.env, ...job.env};
   const inputs = step.with ?? {};
   const installEnv = {...jobEnv, ...step.env};
@@ -139,13 +168,14 @@ export function syncMiseProfile(bytes) {
 }
 
 // Called only after both Git snapshots and their official supplier records have passed dependency review.
-export async function prepareSettingsMise({changes, workflow, baseWorkflow, readHead, config, lock, node, npm, root, env}) {
+export async function prepareSettingsMise({changes, workflow, baseWorkflow, readHead, config, lock, node, npm, root, env, contract}) {
   const lockChanged = changes.some(path => path === 'mise.toml' || path === 'mise.lock' || path.startsWith('.mise/locks/'));
   if (!lockChanged && !changes.includes(workflow)) return;
-  const profile = syncMiseProfile(readHead(workflow));
+  assert(contract?.workflow === workflow, 'MISE_RUNTIME_ADMINISTRATOR');
+  const profile = syncMiseProfile(readHead(workflow),contract);
   if (!lockChanged && baseWorkflow) {
     let previous;
-    try { previous = syncMiseProfile(baseWorkflow); } catch { /* A PR can repair an unsupported base. */ }
+    try { previous = syncMiseProfile(baseWorkflow,contract); } catch { /* A PR can repair an unsupported base. */ }
     if (isDeepStrictEqual(previous, profile)) return;
   }
   const gate = YAML.parse(await readFile(new URL('../.github/workflows/pr-validation-native.yml',import.meta.url),'utf8'));
