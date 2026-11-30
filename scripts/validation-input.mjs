@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {readFile,appendFile,writeFile,lstat,realpath} from 'node:fs/promises';
 import {resolve,join,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {loadPolicy,dependencyMode,assertGovernanceOnlyScope,configurationCallers} from './private-dependency-policy.mjs';
+import {loadPolicy,dependencyMode,assertModelJobsScope,assertGovernanceOnlyScope,configurationCallers} from './private-dependency-policy.mjs';
 import {parseRegistration,registrationPath,registrationWorkflow} from './repository-registration-policy.mjs';
 import {assertLifecycleScope} from './private-lifecycle-policy.mjs';
 import {assertRepositoryPolicyMarker,repositoryPolicyAdoptionPath} from './repository-policy-projection.mjs';
@@ -165,6 +165,7 @@ export async function validationFileInputs(workspace,env=process.env) {
   // Reject product inputs before scope outputs can schedule any candidate build.
   if(dependency==='private-governance')assertGovernanceOnlyScope(files);
   if(dependency==='private-lifecycle')assertLifecycleScope(files);
+  if(dependency==='private-model-jobs')assertModelJobsScope(files);
   const administrator=policy.administrators.find(item=>item.repositoryId===repositoryId);
   return {event,input,files,dependencyMode:dependency,administrator};
 }
