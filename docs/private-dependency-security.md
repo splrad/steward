@@ -1,6 +1,10 @@
 # 私有管理员仓依赖检查
 
-管理员模式绑定中央配置中的管理员仓 ID、名称及 private 状态。已注册的治理仓和下述单个生命周期样本使用各自的有限合同；其余仓仍走原生 Dependency Review。管理员仓每次 PR/main push 执行检查，避免仅改 `.mise/locks/` 或新增未知输入绕过路径筛选；报告记录准确 base/head 和中央来源。
+管理员模式绑定中央配置中的管理员仓 ID、名称及 private 状态。已注册的治理仓、生命周期样本和模型作业仓按各自的依赖来源检查。其余仓使用原生 Dependency Review。私有仓使用该接口需要启用相应的 GitHub 安全功能；采用中央扫描时，应先核实仓库身份、清点实际依赖输入，并用该仓的 PR 验证覆盖范围。[GitHub Dependency Review](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review)
+
+模型作业仓从治理模板起步时，两侧 Git 快照仍逐一检查 Actions 锁、引用的受信工作流和公告。引入应用后，每侧的 `package.json` 和 `package-lock.json` 必须成对存在。中央用 OSV 对账 npm 包清单，并比较 base 与 head 的新增高危和严重漏洞。含应用文件的快照缺少 npm 输入、包身份与声明不符或出现未覆盖的依赖文件时，检查失败。
+
+管理员仓每次 PR/main push 执行检查，避免仅改 `.mise/locks/` 或新增未知输入绕过路径筛选；报告记录准确 base/head 和中央来源。
 
 检查只读取候选 Git blob。已有离线工作流检查和原生 `gh actions-lock --verify` 保留；独立在线 zizmor 必须有只读 token。锁定 Action 的仓 ID、tag/commit 对应和完整 SHA 均核验；仅在已验 ref 是该 commit 唯一最长 tag 时使用当前 zizmor 的原生公告匹配，歧义或无映射阻断。锁内所有 Action 另组成只供分析的输入，报告按仓库/SHA/GHSA 比较新增风险。可重用工作流或未识别路径需补充覆盖后采用。
 

@@ -4,13 +4,16 @@ import {assertActionInputs,reusableActions,verifyReusableLock} from '../private-
 import {effectiveLock} from '../private-lock-exception.mjs';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
+import childProcess from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+import {readFileSync,writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-import {dependencyMode,loadPolicy,inventory,checkInventory,highFindings,requireOnline,actionFindings,newActions,newPackageFindings,newTools,assertInputScope,assertGovernanceOnlyScope,assertCopierInputs,copierTitleBytes,licenseFacts} from '../private-dependency-policy.mjs';
-import {upstreamReference,run,assertVerifiedActionTag,main,docker} from '../validation-private-dependencies.mjs';
+import {dependencyMode,loadPolicy,inventory,checkInventory,highFindings,requireOnline,actionFindings,newActions,newPackageFindings,newTools,assertInputScope,assertModelJobsScope,assertGovernanceOnlyScope,assertCopierInputs,copierTitleBytes,licenseFacts} from '../private-dependency-policy.mjs';
+import {upstreamReference,run,checkModelManifest,assertVerifiedActionTag,main,docker} from '../validation-private-dependencies.mjs';
 import {nodeFindings,miseFindings,miseVersions,archiveInventory,privateNodeTools} from '../private-tool-security.mjs';
 import {npmToolLock} from '../npm-tool-lock.mjs';
 import {assertNpmSelection,prepareSettingsMise,syncMiseProfile} from '../settings-mise-runtime.mjs';
-import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,mkdtemp,rm} from 'node:fs/promises';
 import YAML from 'yaml';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -599,4 +602,123 @@ test('private governance registration binds native identity and rejects product 
  assert.throws(()=>assertInputScope(['docs/SECURITY.md']),/INPUT_UNCOVERED/);
  assertGovernanceOnlyScope(['README.md','SECURITY.md','.copier-answers.yml','.github/workflows/pr-labeler.yml']);
  for(const path of ['.github/SECURITY.md','safe-settings/settings.yml','mise.lock','package-lock.json','package.json','src/index.js','.github/workflows/build.yml'])assert.throws(()=>assertGovernanceOnlyScope([path]),/GOVERNANCE_INPUT_UNCOVERED/);
+});
+
+test('select the model worker scanner only for the installed private repository',()=>{
+  const repository={id:1477727154,full_name:'splrad/steward-model-jobs',private:true,owner:{id:302208797}};
+  const policy={administrators:[]};
+  assert.equal(dependencyMode({repository},policy),'private-model-jobs');
+  for(const change of [{private:false},{full_name:'splrad/other'},{owner:{id:1}}]){
+    assert.throws(()=>dependencyMode({repository:{...repository,...change}},policy),/MODEL_REPOSITORY_IDENTITY/);
+  }
+  assert.equal(dependencyMode({repository:{...repository,id:1}},policy),'native');
+  assertModelJobsScope(['README.md','package.json','package-lock.json','.github/workflows/model.yml','session.test.mjs']);
+  for(const path of ['requirements.txt','nested/package.json','other/package-lock.json','.github/workflows/unknown.yml']){
+    assert.throws(()=>assertModelJobsScope([path]),/UNCOVERED/);
+  }
+});
+test('model scanner requires matching declarations and installed lock entries',()=>{
+  const pkg={name:'@splrad/steward-model-jobs',private:true,version:'1',dependencies:{sample:'1.0.0'}};
+  const lock={packages:{'':{...pkg},'node_modules/sample':{version:'1.0.0'}}};
+  checkModelManifest(pkg,lock);
+  for(const invalid of [null,false,0,'',[]]){
+    assert.throws(()=>checkModelManifest({...pkg,peerDependencies:invalid},lock),/MODEL_NPM_DECLARATION/);
+    assert.throws(()=>checkModelManifest(pkg,{packages:{...lock.packages,'':{...pkg,peerDependencies:invalid}}}),/MODEL_NPM_DECLARATION/);
+  }
+  const range={...pkg,dependencies:{sample:'^1.0.0'}};
+  checkModelManifest(range,{packages:{...lock.packages,'':range}});
+  for(const spec of ['^2.0.0','file:../sample','git+https://example.invalid/sample.git','latest']){
+    const manifest={...pkg,dependencies:{sample:spec}};
+    assert.throws(()=>checkModelManifest(manifest,{packages:{...lock.packages,'':manifest}}),/MODEL_NPM_DECLARATION/);
+  }
+  assert.throws(()=>checkModelManifest({...pkg,dependencies:{sample:'2.0.0'}},lock),/MODEL_NPM_DECLARATION/);
+  assert.throws(()=>checkModelManifest({...pkg,workspaces:['other']},lock),/MODEL_MANIFEST/);
+  assert.throws(()=>checkModelManifest(pkg,{packages:{'':pkg}}),/MODEL_NPM_DECLARATION/);
+  for(const [spec,entryName] of [['1.0.0','other'],['npm:other@1.0.0','sample']]){
+    const manifest={...pkg,dependencies:{sample:spec}};
+    assert.throws(()=>checkModelManifest(manifest,{packages:{'':manifest,'node_modules/sample':{name:entryName,version:'1.0.0'}}}),/MODEL_NPM_DECLARATION/);
+  }
+});
+
+test('model dependency job compares Git snapshots from template adoption through npm updates',async t=>{
+  const workspace=await mkdtemp(join(tmpdir(),'model-scan-test-'));
+  const evidence=await mkdtemp(join(tmpdir(),'model-evidence-test-'));
+  t.after(()=>Promise.all([workspace,evidence].map(path=>rm(path,{recursive:true,force:true}))));
+  const git=(...args)=>childProcess.execFileSync('git',args,{cwd:workspace,encoding:'utf8'}).trim();
+  git('init','--initial-branch=main');
+  git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
+  function commit(message){
+    git('add','--all');git('commit','--no-gpg-sign','--signoff','-m',message);
+    return git('rev-parse','HEAD');
+  }
+  const repository={id:1477727154,full_name:'splrad/steward-model-jobs',private:true,owner:{id:302208797}};
+  const env={VALIDATION_WORKSPACE:workspace,PRIVATE_DEPENDENCY_EVIDENCE:evidence,PRIVATE_ZIZMOR:'fixture-zizmor',
+    GH_TOKEN:'fixture',GITHUB_REPOSITORY:repository.full_name,GITHUB_REPOSITORY_ID:String(repository.id),
+    GITHUB_EVENT_NAME:'pull_request',GITHUB_EVENT_PATH:join(evidence,'event.json'),WORKFLOW_REPOSITORY:'splrad/steward',
+    WORKFLOW_PATH:'.github/workflows/pr-validation-native.yml',WORKFLOW_SHA:OTHER};
+  async function compare(base,head){
+    git('update-ref','refs/remotes/origin/main',base);
+    await writeFile(env.GITHUB_EVENT_PATH,JSON.stringify({repository,pull_request:{base:{repo:repository,ref:'main',sha:base},head:{sha:head}}}));
+    return main(env,()=>OTHER);
+  }
+  const action='example/fixture-action';
+  t.mock.method(globalThis,'fetch',async url=>{
+    const path=new URL(url).pathname;
+    if(path==='/repos/'+action)return Response.json({private:false,id:21,owner:{id:22}});
+    if(path==='/repos/'+action+'/commits/v1.0.0')return Response.json({sha:SHA});
+    throw Error('Unexpected fixture request: '+path);
+  });
+  const tools=[];
+  const mock=t.mock.method(childProcess,'spawnSync',(command,args)=>{
+    const success=stdout=>({status:0,stdout,stderr:''});
+    if(command==='git' && args.includes('ls-remote'))return success(SHA+'\trefs/tags/v1.0.0\n');
+    if(command==='fixture-zizmor')return success('[]');
+    assert.equal(command,'docker');
+    const entry=args[args.indexOf('--entrypoint')+1];
+    const mount=suffix=>args.find(arg=>arg.endsWith(suffix)).slice(0,-suffix.length);
+    const input=mount(':/input:ro'),output=mount(':/out');
+    tools.push(entry);
+    if(entry==='/root/osv-scanner'){
+      const pkg=JSON.parse(readFileSync(join(input,'package-lock.json'),'utf8')).packages['node_modules/demo'];
+      writeFileSync(join(output,'osv.json'),JSON.stringify({results:[{source:{path:'package-lock.json'},
+        packages:[{package:{ecosystem:'npm',name:'demo',version:pkg.version}}]}]}));
+    }else{
+      assert.equal(entry,'/root/osv-reporter');
+      writeFileSync(join(output,'new.json'),'{"results":[]}');
+    }
+    return success('');
+  });
+  syncBuiltinESMExports();
+  t.after(()=>{mock.mock.restore();syncBuiltinESMExports();});
+  await writeFile(join(workspace,'README.md'),'Seed\n');
+  const seed=commit('seed');
+  await mkdir(join(workspace,'.github/workflows'),{recursive:true});
+  await writeFile(join(workspace,'.github/workflows/actions.lock'),YAML.stringify({version:'v0.0.3',
+    workflows:{},dependencies:{[action+'@'+SHA]:{commit:'sha1-'+SHA,ref:'v1.0.0',repo_id:21,owner_id:22}}}));
+  const template=commit('adopt governance inputs');
+  const adoption=await compare(seed,template);
+  assert.equal(adoption.complete,true);
+  assert.equal(adoption.snapshots.head.npmLockSha256,null);
+  assert.deepEqual(adoption.snapshots.head.actions.map(item=>item.repo),[action]);
+  assert.deepEqual(tools.splice(0),['/root/osv-reporter']);
+  async function application(version){
+    const manifest={name:'@splrad/steward-model-jobs',private:true,version:'1',dependencies:{demo:version}};
+    const packages={'':manifest,'node_modules/demo':{version,resolved:'https://registry.npmjs.org/demo/-/demo-'+version+'.tgz'}};
+    await writeFile(join(workspace,'package.json'),JSON.stringify(manifest));
+    await writeFile(join(workspace,'package-lock.json'),JSON.stringify({lockfileVersion:3,packages}));
+    return commit('install '+version);
+  }
+  const first=await application('1.0.0');
+  assert.equal((await compare(template,first)).snapshots.head.inventory.uniquePackages,1);
+  assert.deepEqual(tools.splice(0),['/root/osv-scanner','/root/osv-reporter']);
+  const next=await application('2.0.0');
+  const update=await compare(first,next);
+  assert.equal(update.complete,true);
+  assert.notEqual(update.snapshots.base.npmLockSha256,update.snapshots.head.npmLockSha256);
+  assert.deepEqual(tools.splice(0),['/root/osv-scanner','/root/osv-scanner','/root/osv-reporter']);
+  await rm(join(workspace,'package-lock.json'));
+  await assert.rejects(compare(next,commit('remove lock')),/MODEL_NPM_PAIR/);
+  await rm(join(workspace,'package.json'));
+  await writeFile(join(workspace,'model.mjs'),'export {};\n');
+  await assert.rejects(compare(template,commit('application without manifests')),/GOVERNANCE_INPUT_UNCOVERED/);
 });
