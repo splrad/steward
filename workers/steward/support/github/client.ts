@@ -325,19 +325,6 @@ export class GitHubClient {
   }
 
   getRepository(owner: string, repo: string) { return this.request<any>("GET", `/repos/${owner}/${repo}`); }
-  defaultBranchProtection(owner: string, repo: string) {
-    return this.graphql<{
-      repository: { databaseId: number; nameWithOwner: string; defaultBranchRef: {
-        name: string; branchProtectionRule: { requiresStatusChecks: boolean; requiredStatusCheckContexts: string[] | null } | null
-      } | null } | null
-    }>(`query DefaultBranchProtection($owner: String!, $repo: String!) {
-      repository(owner: $owner, name: $repo) {
-        databaseId nameWithOwner defaultBranchRef {
-          name branchProtectionRule { requiresStatusChecks requiredStatusCheckContexts }
-        }
-      }
-    }`, { owner, repo });
-  }
   getRepositoryById(id: number) { return this.request<any>("GET", `/repositories/${id}`); }
   getPullRequest(owner: string, repo: string, number: number) { return this.request<any>("GET", `/repos/${owner}/${repo}/pulls/${number}`); }
   listPullRequests(owner: string, repo: string, head: string) { return this.paginate<any>(`/repos/${owner}/${repo}/pulls?state=open&head=${encodeURIComponent(head)}&per_page=100`); }

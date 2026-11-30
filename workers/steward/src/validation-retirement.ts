@@ -35,6 +35,7 @@ export function checkDefaultBranchRetirement(
 
 type BranchRule = {
   type: string;
+  ruleset_id?: number;
   ruleset_source_type?: string;
   ruleset_source?: string;
   parameters?: {
@@ -52,11 +53,14 @@ export async function nativeValidationProtectsDefault(
   const rules = await gh.paginate<BranchRule>(
     `/repos/${owner}/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`,
   );
-  const nativeWorkflow = rules.some(rule => rule.type === 'workflows'
-    && rule.ruleset_source_type === 'Organization' && rule.ruleset_source === owner
-    && rule.parameters?.workflows?.some(workflow => workflow.repository_id === 1296724484
-      && workflow.path === '.github/workflows/pr-validation-native.yml' && /^[a-f0-9]{40}$/.test(workflow.sha ?? '')));
-  if (!nativeWorkflow) return false;
+  const foundation = rules.filter(rule => rule.ruleset_id === 18883080);
+  if (!foundation.length || foundation.some(rule => rule.ruleset_source_type !== 'Organization' || rule.ruleset_source !== owner)) return false;
+  const workflowRules = foundation.filter(rule => rule.type === 'workflows');
+  if (workflowRules.length !== 1) return false;
+  const bindings = workflowRules[0]?.parameters?.workflows?.filter(workflow =>
+    workflow.repository_id === 1296724484 && workflow.path === '.github/workflows/pr-validation-native.yml');
+  if (bindings?.length !== 1 || !bindings[0] || !/^[a-f0-9]{40}$/.test(bindings[0].sha ?? '')
+    || Object.hasOwn(bindings[0], 'ref')) return false;
   let nativeCheck = false;
   for (const rule of rules.filter(rule => rule.type === 'required_status_checks')) {
     const checks = rule.parameters?.required_status_checks;
@@ -64,11 +68,16 @@ export async function nativeValidationProtectsDefault(
     if (checks.some(check => check.context === 'SPLRAD Validation' && check.integration_id === 15368)) nativeCheck = true;
   }
   if (!nativeCheck) return false;
-  const current = (await gh.defaultBranchProtection(owner, repo)).repository;
-  if (current?.databaseId !== repository.id || current.nameWithOwner !== repository.full_name
-    || current.defaultBranchRef?.name !== branch) return false;
-  const classic = current.defaultBranchRef.branchProtectionRule;
-  return classic === null || classic?.requiresStatusChecks === false || (classic?.requiresStatusChecks === true
-    && Array.isArray(classic.requiredStatusCheckContexts)
-    && classic.requiredStatusCheckContexts.every(name => typeof name === 'string' && name !== 'PR Validation Gate'));
+  // The branch summary includes classic protection. This endpoint uses the
+  // evaluator's existing contents-read scope; rulesets are read separately.
+  const summary = await gh.request<{
+    name: string; protected: boolean; protection?: {
+      enabled?: boolean; required_status_checks?: { contexts?: string[]; checks?: {context: string}[] };
+    }
+  }>('GET', `/repos/${owner}/${repo}/branches/${encodeURIComponent(branch)}`);
+  const classic = summary.protection?.required_status_checks;
+  return summary.name === branch && summary.protected === true && typeof summary.protection?.enabled === 'boolean'
+    && Array.isArray(classic?.contexts) && Array.isArray(classic.checks)
+    && classic.contexts.every(name => typeof name === 'string' && name !== 'PR Validation Gate')
+    && classic.checks.every(check => typeof check?.context === 'string' && check.context !== 'PR Validation Gate');
 }
