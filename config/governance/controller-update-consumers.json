@@ -1,0 +1,8 @@
+[
+  {
+    "id": 1187527897,
+    "repository": "splrad/LayerScape",
+    "base": "main",
+    "pinFile": ".github/workflows/pages.yml"
+  }
+]

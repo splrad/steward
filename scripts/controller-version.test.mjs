@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {publishPromotedSources} from './governance-promotion.mjs';
+import {publishPromotedSources,refreshControllerPull} from './governance-promotion.mjs';
 import {
   bootstrapControllerVersion, controllerTagPrefix, controllerVersionNumber, latestControllerVersion, publishControllerVersion,
 } from './controller-version.mjs';
@@ -176,4 +176,39 @@ test('version-rule failures leave template publication untouched before its writ
   await publish({status: 'UNCHANGED', commit: target, tags: {[templateRef]: target}});
   assert.equal(wakes, 1);
   assert.deepEqual(data.history.at(-1), {ref: ref(2), sha: target});
+});
+
+test('promotion requests one Renovate refresh on an older, untouched controller PR', async () => {
+  const consumer = { id:1187527897, repository:'splrad/LayerScape', base:'main', pinFile:'.github/workflows/pages.yml' };
+  const head = {ref:'renovate/validated-controller', sha:sha(21), repo:{id:consumer.id}};
+  const pull = {number:9, node_id:'PR', state:'open', draft:false, auto_merge:null, commits:1, user:{id:29139614},
+    head, base:{ref:'main', repo:head.repo}, labels:[]};
+  let latest = pull;
+  let commitAuthor = 29139614;
+  let queue = false;
+  let writes = 0;
+  const io = {
+    async graphql() {return {node:{headRefOid:head.sha, isInMergeQueue:queue, autoMergeRequest:null}};},
+    async request(method,path,body) {
+      const ok = value => ({status:200,value});
+      if (path.includes('/pulls?')) return ok([pull]);
+      if (path.includes('/contents/')) return ok({type:'file', encoding:'base64',
+        content:Buffer.from('  STEWARD_CONTROLLER_SHA: ' + sha(20) + ' # controller-v20\n').toString('base64')});
+      if (path.includes('/commits?')) return ok([{sha:head.sha, parents:[{}], author:{id:commitAuthor},commit:{verification:{verified:true}}}]);
+      if (path.endsWith('/pulls/9')) return ok(latest);
+      assert.equal(method,'POST'); assert.equal(path,'/repos/splrad/LayerScape/issues/9/labels');
+      assert.deepEqual(body,{labels:['rebase']}); writes++; pull.labels.push({name:'rebase'}); return ok(pull.labels);
+    },
+  };
+  const run = (tag='controller-v21',guard=async()=>{}) => refreshControllerPull(io,consumer,{tag,sha:sha(Number(tag.slice('controller-v'.length)))},guard);
+  assert.equal(await run('controller-v20'),'NO_REFRESH');
+  assert.equal(await run('controller-v21',async()=>{latest={...pull,commits:2};}),'PRESERVED');
+  latest=pull; commitAuthor=111;
+  assert.equal(await run(),'PRESERVED');
+  commitAuthor=29139614; queue=true;
+  assert.equal(await run(),'PRESERVED');
+  queue=false;
+  assert.equal(await run(),'REQUESTED');
+  assert.equal(await run(),'REQUEST_PENDING');
+  assert.equal(writes,1);
 });
