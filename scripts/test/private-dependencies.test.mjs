@@ -22,7 +22,7 @@ const syncWorkflow = '.github/workflows/settings-sync.yml';
 const validation = YAML.parse(await readFile(new URL('../../.github/workflows/pr-validation-native.yml',import.meta.url),'utf8'));
 const nativeInstall = validation.jobs.dependency.steps.find(step => step.id === 'settings-mise');
 function syncFixture() {
-  return {jobs:{sync:{steps:[
+  return {jobs:{sync:{'runs-on':validation.jobs.dependency['runs-on'],steps:[
     {uses:nativeInstall.uses,env:{MISE_SAFE:'1',MISE_NODE_COMPILE:'false'},with:{version:'2026.11.15',env:false}},
     {run:'npm ci','working-directory':'.safe-settings-code'},
     {run:'npm run full-sync','working-directory':'.safe-settings-code'},
@@ -121,6 +121,27 @@ test('npm with shell separators or no arguments still requires a successful inst
   delete doc.env;
   doc.jobs.sync.steps.splice(1,0,{run:'echo /opt/node/bin >> "$GITHUB_PATH"'});
   assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/PATH_OVERRIDE/);
+});
+
+test('sync consumers use a declared directory and the path prepared by the reviewed installer',()=>{
+  for (const run of ['NPM=npm; "$NPM" ci','/opt/tool/npm ci','node /opt/npm/bin/npm-cli.js ci']) {
+    const doc=syncFixture(); doc.jobs.sync.steps.unshift({run});
+    assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/NPM_BEFORE_INSTALL/,run);
+    doc.jobs.sync.steps.shift(); doc.jobs.sync.steps[2].run=run;
+    assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/DIRECT_NPM/,run);
+  }
+  for (const run of ['cd .safe-settings-code && npm ci','pushd sub && npm run sync','npm --prefix other ci','npm -C other ci']) {
+    const doc=syncFixture(); doc.jobs.sync.steps[2].run=run;
+    assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/DIRECT_NPM/,run);
+  }
+  const doc=syncFixture();
+  doc.jobs.sync.steps.splice(2,0,{uses:'actions/setup-node@'+SHA});
+  assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/UNMODELED_ACTION/);
+  doc.jobs.sync.steps.splice(2,1);
+  doc.jobs.sync.steps[0].env.MISE_DISABLE_TOOLS='npm:npm';
+  const profile=syncMiseProfile(workflowBytes(doc));
+  assert.equal(profile.filters.MISE_DISABLE_TOOLS,'npm:npm');
+  assert.deepEqual(profile.consumers[0].filters,{});
 });
 
 const reusableUse='splrad/steward/.github/workflows/product-release.yml@'+SHA;

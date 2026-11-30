@@ -9,9 +9,15 @@ import {assert} from './private-dependency-policy.mjs';
 
 const filterKeys = ['MISE_ENABLE_TOOLS', 'MISE_DISABLE_TOOLS'];
 const miseAction = /^jdx\/mise-action@[a-f0-9]{40}$/;
-const callsNpm = step => typeof step.run === 'string' &&
-  /(?:^|[\s;&|()<>\x60])(['"]?)npm\1(?=$|[\s;&|()<>\x60])/.test(step.run);
+const callsNpm = step => typeof step.run === 'string' && /\bnpm\b/i.test(step.run);
 const when = step => String(step.if ?? 'success()').trim().replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/,'$1');
+
+function directNpm(run) {
+  // Only replay direct commands whose executable and working directory are both known.
+  const commands = run.trim().split(/[;&|()\n]+/).map(part => part.trim()).filter(Boolean);
+  return commands.length > 0 && commands.every(part => /^(?:npm|"npm"|'npm')(?:[ \t]+[-\w.@/:=+]+)*$/.test(part)
+    && !/(?:^|\s)(?:--prefix(?:=|\s|$)|-C)/.test(part));
+}
 
 function requiresSuccessfulInstall(installer, consumer) {
   const installed = when(installer), used = when(consumer);
@@ -82,10 +88,15 @@ export function syncMiseProfile(bytes) {
   assert(setups.length === 1, 'MISE_RUNTIME_REQUIRED');
   const [{job, step}] = setups;
   assert(!Object.values(doc.jobs).some(other => other !== job && other.steps?.some(callsNpm)), 'MISE_RUNTIME_NPM_WITHOUT_INSTALL');
+  assert(job.container === undefined, 'MISE_RUNTIME_CONTAINER');
   assert(String(step['continue-on-error'] ?? false) === 'false', 'MISE_RUNTIME_INSTALL_FAILURE_IGNORED');
+  const installedAt = job.steps.indexOf(step);
   const lastNpm = job.steps.findLastIndex(callsNpm);
-  const runBeforeNpm = job.steps.slice(0,lastNpm+1).map(candidate => candidate.run).filter(run => typeof run === 'string');
-  assert(!runBeforeNpm.some(run => /\bGITHUB_PATH\b|\b(?:PATH|Path)\s*(?:\+?=|<<)|\b(?:export|unset)\s+(?:PATH|Path)\b/.test(run)),
+  const beforeNpm = job.steps.slice(0,lastNpm+1);
+  assert(beforeNpm.every((candidate,index) => !candidate.uses || candidate === step ||
+    (index < installedAt && /^actions\/checkout@[a-f0-9]{40}$/.test(candidate.uses))), 'MISE_RUNTIME_UNMODELED_ACTION');
+  const runBeforeNpm = beforeNpm.map(candidate => candidate.run).filter(run => typeof run === 'string');
+  assert(!runBeforeNpm.some(run => /\bGITHUB_(?:PATH|ENV)\b|\b(?:PATH|Path)\s*(?:\+?=|<<)|\b(?:export|unset)\s+(?:PATH|Path)\b/.test(run)),
     'MISE_RUNTIME_PATH_OVERRIDE');
   // Shell writes can persist into later steps through GITHUB_ENV. Keep the filter visible to both runs.
   assert(!runBeforeNpm.some(run => /\bMISE_[A-Z0-9_]+\s*(?:\+?=|<<)|\b(?:export|unset)\s+MISE_[A-Z0-9_]+\b/.test(run)),
@@ -104,11 +115,13 @@ export function syncMiseProfile(bytes) {
   // mise-action adds --locked when it finds the project lockfile.
   if (!args.includes('--locked')) args.unshift('--locked');
   const consumers = [];
-  const installedAt = job.steps.indexOf(step);
   for (const [index,consumer] of job.steps.entries()) {
     if (!callsNpm(consumer)) continue;
     assert(index > installedAt, 'MISE_RUNTIME_NPM_BEFORE_INSTALL');
     assert(requiresSuccessfulInstall(step,consumer), 'MISE_RUNTIME_CONDITIONAL_INSTALL');
+    const shell = consumer.shell ?? job.defaults?.run?.shell ?? doc.defaults?.run?.shell ?? 'bash';
+    assert(['bash','sh'].includes(shell) && directNpm(consumer.run),
+      'MISE_RUNTIME_DIRECT_NPM: use a direct npm command and declare its working-directory on the step');
     const consumerDirectory = directory(consumer['working-directory'] ??
       job.defaults?.run?.['working-directory'] ?? doc.defaults?.run?.['working-directory']);
     const use = {directory:consumerDirectory, filters:filters({...jobEnv, ...consumer.env})};
@@ -116,7 +129,7 @@ export function syncMiseProfile(bytes) {
   }
   assert(consumers.length > 0, 'MISE_RUNTIME_NPM_CONSUMER');
   return {
-    action:step.uses, version:inputs.version, args:args.join(' '),
+    action:step.uses, runner:job['runs-on'], version:inputs.version, args:args.join(' '),
     directory:directory(inputs.working_directory ?? inputs.install_dir), install:actionBoolean(inputs,'install',true),
     env:actionBoolean(inputs,'env',true), shims:actionBoolean(inputs,'add_shims_to_path',true),
     reshim:actionBoolean(inputs,'reshim',false), checksum:inputs.sha256 ?? '',
@@ -135,6 +148,7 @@ export async function prepareSettingsMise({changes, workflow, baseWorkflow, read
     if (isDeepStrictEqual(previous, profile)) return;
   }
   const gate = YAML.parse(await readFile(new URL('../.github/workflows/pr-validation-native.yml',import.meta.url),'utf8'));
+  assert(isDeepStrictEqual(profile.runner,gate.jobs.dependency['runs-on']), 'MISE_RUNTIME_RUNNER_MISMATCH');
   const installer = gate.jobs.dependency.steps.find(step => step.id === 'settings-mise');
   assert(profile.action === installer?.uses, 'MISE_RUNTIME_ACTION_MISMATCH: align the sync and validation mise-action revisions');
   const project = join(root, 'project');
@@ -182,6 +196,7 @@ export async function verifySettingsNpm(root, evidence) {
       await writeFile(join(cwd,'package.json'),JSON.stringify({private:true,scripts:{
         'probe-npm':'node -p "process.env.npm_execpath"',
       }}));
+      // The install step's env expires in the sync workflow. Use each consumer's effective env here.
       const env = {HOME:join(root,'home'),PATH:process.env.PATH,MISE_DATA_DIR:data,
         MISE_STATE_DIR:join(root,'state'),MISE_CACHE_DIR:join(root,'cache'),MISE_CONFIG_DIR:join(root,'config'),
         MISE_SAFE:'1',MISE_LOCKED:'1',MISE_NODE_COMPILE:'false',...consumer.filters};
