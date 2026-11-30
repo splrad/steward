@@ -1,9 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { createHmac, randomUUID } from 'node:crypto';
+import { appendFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Octokit } from '@octokit/rest';
 import apiVersion from '../config/github-api.json' with { type: 'json' };
-import { deferClassification, subscriptionClient } from './subscription-model.mjs';
+import { classificationLocator, deferClassification, finishRetry, readRetryTarget, subscriptionClient } from './subscription-model.mjs';
 import { nativeReleaseApp } from '../packages/runner/dist/index.js';
 import { authenticatedBotIdentityTransport } from './steward-bot-identity.mjs';
 
@@ -71,7 +72,7 @@ export async function classifyPull(target, io, classify) {
     return 'preserved';
   }
   if (before.pr.title !== target.title || (before.pr.body ?? '') !== target.body) return 'superseded';
-  let decision = 'eligible', unavailable = false;
+  let decision;
   try {
     const files = await io.files();
     if (completeFiles(before.pr, files)) {
@@ -90,8 +91,9 @@ export async function classifyPull(target, io, classify) {
     }
   } catch (error) {
     if (['WAIT_AUTH','WAIT_QUOTA'].includes(error.message)) throw error;
-    unavailable = true;
+    throw Error('IMPACT_CLASSIFICATION_UNAVAILABLE', {cause:error});
   }
+  if (!decision) throw Error('IMPACT_CLASSIFICATION_UNAVAILABLE');
   const writable = async () => {
     const now = await state();
     return now && !now.manual && now.eventId === before.eventId && now.pr.title === before.pr.title &&
@@ -107,7 +109,6 @@ export async function classifyPull(target, io, classify) {
     await io.remove();
     await restoreOwner(await state());
   }
-  if (unavailable) throw Error('IMPACT_CLASSIFICATION_UNAVAILABLE');
   return decision;
 }
 
@@ -140,21 +141,61 @@ function impactIO(target, token) {
   };
 }
 
+// Manual recovery accepts only a Steward PR number. Retry references identify private App-owned checks.
+async function freshTarget(app, record) {
+  return app.forRepository(record.repositoryId, async token => {
+    const github = new Octokit({auth:token,log:{debug(){},info(){},warn(){},error(){}}});
+    const {data:repo} = await github.request('GET /repositories/{repository_id}',{repository_id:record.repositoryId});
+    const {data:pr} = await github.rest.pulls.get({owner:repo.owner.login,repo:repo.name,pull_number:record.number});
+    if (pr.state !== 'open' && !(pr.merged && record.head === pr.head.sha)) return null;
+    return impactTarget({repository:repo,action:'opened',pull_request:{...pr,state:'open'}});
+  }, 'release-label');
+}
+
+export function impactLane(key, target) {
+  return createHmac('sha256',key).update(JSON.stringify(['classification',target.repositoryId,target.number])).digest('hex');
+}
+
 async function main(env) {
   const {sender, inputs} = JSON.parse(await readFile(env.GITHUB_EVENT_PATH,'utf8'));
-  if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || sender?.id !== appBot || env.GITHUB_ACTOR_ID !== String(appBot) ||
+  const manual = /^steward-pr-([1-9][0-9]*)(?:@([a-f0-9]{40}))?$/.exec(inputs?.delivery ?? '');
+  const actor = manual ? 44151430 : appBot;
+  if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || sender?.id !== actor || env.GITHUB_ACTOR_ID !== String(actor) ||
       env.GITHUB_REPOSITORY_ID !== '1296724484' || env.GITHUB_REF !== 'refs/heads/main') throw Error('IMPACT_DISPATCH');
   const app = await nativeReleaseApp(env.STEWARD_APP_PRIVATE_KEY, authenticatedBotIdentityTransport(fetch,env.STEWARD_CENTRAL_TOKEN));
-  const target = impactTarget(await app.readPullDelivery(inputs.delivery));
-  if (!target) return;
+  const retry = /^retry-([1-9][0-9]*)$/.exec(inputs.delivery);
+  let target, delivery;
+  if (manual || retry) {
+    const record = manual ? {repositoryId:1296724484,number:Number(manual[1]),head:manual[2]} :
+      await readRetryTarget(env.STEWARD_MODEL_TOKEN,Number(retry[1]),inputs.group);
+    if (!record) return;
+    target = await freshTarget(app,record);
+    delivery = record.delivery ?? randomUUID();
+  } else {
+    delivery = classificationLocator(inputs).delivery;
+    target = impactTarget(await app.readPullDelivery(delivery));
+  }
+  if (!target) {
+    if (retry && process.argv[2] !== 'resolve') await finishRetry(env.STEWARD_MODEL_TOKEN,Number(retry[1]));
+    if (retry && process.argv[2] === 'resolve') await appendFile(env.GITHUB_OUTPUT,'lane='+inputs.group+'\n');
+    return;
+  }
+  const lane = impactLane(env.STEWARD_APP_PRIVATE_KEY,target);
+  if (process.argv[2] === 'resolve') {
+    await appendFile(env.GITHUB_OUTPUT,'lane='+lane+'\n');
+    return;
+  }
+  if (lane !== env.IMPACT_LANE) throw Error('IMPACT_DISPATCH');
   const sdk = subscriptionClient(env.STEWARD_MODEL_TOKEN);
   try {
     const outcome = await app.forRepository(target.repositoryId, token => classifyPull(target, impactIO(target, token), input=>sdk.call('classify',input)),'release-label');
     process.stdout.write('Release impact classification: ' + outcome + '\n');
+    if (manual) process.stdout.write('Reviewed Steward PR #'+target.number+' at '+target.head+'\n');
   } catch(error) {
-    if(['WAIT_AUTH','WAIT_QUOTA'].includes(error.message))await deferClassification(env.STEWARD_MODEL_TOKEN,inputs);
+    if (!retry) await deferClassification(env.STEWARD_MODEL_TOKEN,{delivery,group:lane},target);
     throw error;
   }
+  if (retry) await finishRetry(env.STEWARD_MODEL_TOKEN,Number(retry[1]));
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
   main(process.env).catch(error => {
