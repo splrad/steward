@@ -30,7 +30,8 @@ it('binds a unique App push on the central workflow and a source-only drafting f
   expect(unknownDraftResponse(diagnostic)).toBe(true);
   expect(unknownDraftResponse(diagnostic+' sdk_stage=send status=503')).toBe(true);
   expect(unknownDraftResponse(diagnostic+' sdk_stage=send sdk_error=policy status=403')).toBe(false);
-  expect(unknownDraftResponse(diagnostic.replace('RESPONSE_UNKNOWN','WAIT_QUOTA'))).toBe(false);
+  expect(unknownDraftResponse(diagnostic.replace('RESPONSE_UNKNOWN','WAIT_QUOTA'))).toBe(true);
+  expect(unknownDraftResponse(diagnostic.replace('RESPONSE_UNKNOWN','WAIT_AUTH')+' sdk_error=policy')).toBe(false);
   expect(unknownDraftResponse(diagnostic+'\n'+diagnostic)).toBe(false);
 });
 

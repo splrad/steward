@@ -24,4 +24,6 @@ GitHub 在 PR 有合并冲突时不会启动 `pull_request` 工作流。补验�
 
 治理 App 创建模板或控制器标签时，[发行工作流](../.github/workflows/template-release.yml)接收该标签的 `push` 事件，核对创建标记、发送者、完整引用和提交。Release Drafter 按[模板输入路径](../.github/template-release.yml)为 **Steward 仓库模板** 选取两版之间已合并的 PR。**Steward 治理控制器** 的[发行说明](../.github/controller-release.yml)包含从上一编号的控制器标签到本次标签之间已合并的 PR。工作流在本仓自动公开对应的发行版。发行失败可重跑该标签的原运行，已公开的同一版本会跳过。
 
+控制器标签确认发布后，晋级流程核对 `config/governance/controller-update-consumers.json` 中已采用该版本约定的仓库。若默认分支上已有 Renovate 创建的控制器更新 PR，其文件仍指向旧版本，且分支只有 Renovate 的单个已签名提交，则通过 Renovate 官方的 `rebase` 标签请求重新生成。已有人提交、进入合并管理或已有刷新请求的 PR 保留现状。日常补扫沿用相同判断。更新后的提交继续接受原生验证和审查。
+
 原生 Run 的证据产物含来源、规则前后状态和模板计划，不含令牌。故障恢复使用原 Run 重跑；旧 main 的运行只记录过期结果。每日补扫会重新查询当前 main 的原生验证结果。历史 SQL 保留在 [runtime](../packages/runtime/history/README.md)，不参与新入口的授权。

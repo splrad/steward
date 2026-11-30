@@ -15,3 +15,5 @@ dependency-review 比较准确 base/head，采用 high 阈值，覆盖 runtime�
 DOC-LINK 读取改变的当前文档及受影响目标的当前引用。lychee 校验本地路径、图片和可识别锚点；Linux 联网前必须通过原生 nft check/load，保留计数器并仅清理本任务的表。网络子进程使用最小环境。历史文件只检查本地引用，外部 404/410 和未知响应保留在报告中。
 
 范围证据保留身份和完整原生过滤输出。最终 `SPLRAD Validation` 要求范围 job 成功、四类布尔输出齐全；被选 job 必须成功，未选 job 必须为 skipped。失败、取消、结果缺失或异常跳过都会阻断汇总。main 成功后的治理采用由 [governance-promotion](governance-promotion.md) 独立完成。
+
+旧版 Worker 检查的交接以默认分支为单位。历史上已核对的仓库沿用原交接记录。其他仓库由 Worker 复读当前仓库、PR 和默认分支，确认生效的组织规则固定了 Steward 原生验证工作流，GitHub Actions 的 `SPLRAD Validation` 为必需检查，并检查所有适用规则与传统分支保护是否仍要求 `PR Validation Gate`。确认原生验证已接管后停止写入旧检查。查询失败、证据不完整或仍有旧检查消费者时保留原行为。
