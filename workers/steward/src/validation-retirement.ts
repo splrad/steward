@@ -76,8 +76,10 @@ export async function nativeValidationProtectsDefault(
     }
   }>('GET', `/repos/${owner}/${repo}/branches/${encodeURIComponent(branch)}`);
   const classic = summary.protection?.required_status_checks;
-  return summary.name === branch && summary.protected === true && typeof summary.protection?.enabled === 'boolean'
-    && Array.isArray(classic?.contexts) && Array.isArray(classic.checks)
+  if (summary.name !== branch || summary.protected !== true || !summary.protection) return false;
+  if (!classic) return summary.protection.enabled === false;
+  return Array.isArray(classic.contexts)
     && classic.contexts.every(name => typeof name === 'string' && name !== 'PR Validation Gate')
-    && classic.checks.every(check => typeof check?.context === 'string' && check.context !== 'PR Validation Gate');
+    && (classic.checks === undefined || (Array.isArray(classic.checks)
+      && classic.checks.every(check => typeof check?.context === 'string' && check.context !== 'PR Validation Gate')));
 }

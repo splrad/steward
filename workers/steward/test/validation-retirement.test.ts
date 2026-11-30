@@ -333,6 +333,17 @@ describe('native handoff for a repository outside the migration inventory', () =
     protections(rules);
     expect(await nativeValidationProtectsDefault(gh, repository)).toBe(false);
   });
+  it.each([
+    [{required_status_checks:{contexts:[]}}, true],
+    [{enabled:false}, true],
+    [{}, false],
+    [{required_status_checks:{contexts:['PR Validation Gate']}}, false],
+    [{required_status_checks:{contexts:[],checks:[{context:'PR Validation Gate'}]}}, false],
+  ])('recognizes complete classic summaries and preserves unknown results', async (protection, expected) => {
+    protections([workflow, native]);
+    vi.mocked(GitHubClient.prototype.request).mockResolvedValue({name:'trunk',protected:true,protection});
+    expect(await nativeValidationProtectsDefault(gh, repository)).toBe(expected);
+  });
   it('honors a classic protection that still requires the historical check', async () => {
     protections([workflow, native], { requiresStatusChecks: true, requiredStatusCheckContexts: ['PR Validation Gate'] });
     expect(await nativeValidationProtectsDefault(gh, repository)).toBe(false);
