@@ -89,9 +89,25 @@ def lock_blob(repo, ref, path):
     return subprocess.check_output(["git", "-C", repo, "show", f"{ref}:{path}"])
 
 
+def lock_tools(document):
+    tools = document["tools"].copy()
+    key = "npm:npm" if "npm:npm" in tools else "npm"
+    if key not in tools:
+        return tools
+    records = tools.pop(key)
+    require("npm" not in tools and len(records) == 1 and records[0].get("backend") == "npm:npm",
+            "Expected one official npm tool")
+    record = records[0]
+    directory = "npm-npm" if key == "npm:npm" else "npm"
+    require(record.get("aube", {}).get("path") == f".mise/locks/{directory}/{record['version']}",
+            "Unexpected npm lock path")
+    tools["npm"] = records
+    return tools
+
+
 def checked_records(original, candidate):
-    before = original["tools"]
-    after = candidate["tools"]
+    before = lock_tools(original)
+    after = lock_tools(candidate)
     require({k: v for k, v in original.items() if k != "tools"} ==
             {k: v for k, v in candidate.items() if k != "tools"}, "Unsupported lockfile contract change")
     require(before.keys() == after.keys(), "Tool inventory change needs a trusted supplier contract")
@@ -144,8 +160,7 @@ def verify_other_locks(base, head):
         version = item["version"]
         require(re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version), "Unexpected candidate version")
         if key == "npm":
-            lock_path = f".mise/locks/npm/{version}"
-            require(item["aube"]["path"] == lock_path, "Unexpected npm lock path")
+            lock_path = item["aube"]["path"]
             lock = lock_blob("target", head, lock_path + "/aube-lock.yaml")
             require(item["aube"]["digest"] == "sha256:" + hashlib.sha256(lock).hexdigest(), "npm lock digest differs")
             manifest = lock_blob("target", head, lock_path + "/package.json")

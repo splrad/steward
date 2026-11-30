@@ -1,10 +1,10 @@
 [tool_alias]
 node = "core:node"
-npm = "npm:npm"
 
 [tools]
+# Prefer the locked npm executable over the copy bundled with Node.
+"npm:npm" = "latest"
 node = "latest"
-npm = "latest"
 "github:jdx/jactionlint" = "latest"
 "aqua:koalaman/shellcheck" = "latest"
 "aqua:astral-sh/uv" = "latest"

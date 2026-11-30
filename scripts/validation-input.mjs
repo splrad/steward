@@ -47,7 +47,7 @@ export function requiresProductCI(files,dependency,administrator) {
     'safe-settings/settings.yml','safe-settings/deployment-settings.yml','.gitignore','mise.toml','mise.lock',
     '.github/dependabot.yml','.github/renovate.json',releasePausesPath]);
   return files.some(path=>!documentationOnly([path])&&!managed.has(path)&&!registrationPath.test(path)
-    &&!/^\.mise\/locks\/npm\/\d+\.\d+\.\d+\/(?:aube-lock\.yaml|package\.json)$/.test(path));
+    &&!/^\.mise\/locks\/npm(?:-npm)?\/\d+\.\d+\.\d+\/(?:aube-lock\.yaml|package\.json)$/.test(path));
 }
 function nativeOnlyChange(workspace,input,event,type) {
   const {base,head,changedPaths}=input;
