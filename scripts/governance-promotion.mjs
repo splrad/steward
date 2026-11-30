@@ -379,10 +379,15 @@ const controllerUpdateBranch = 'renovate/validated-controller';
 export async function refreshControllerPull(io, consumer, version, guard) {
   const controllerConsumer = '/repos/' + consumer.repository;
   const owner = consumer.repository.split('/')[0];
+  const repository = await get(io, controllerConsumer);
+  const active = value => value.id === consumer.id && value.full_name === consumer.repository
+    && value.archived === false && value.disabled === false && typeof value.default_branch === 'string' && value.default_branch.length > 0;
+  if (!active(repository)) return 'PRESERVED';
+  const base = repository.default_branch;
   const promoted = controllerVersionNumber(version.tag);
   check(promoted && sha(version.sha), 'CONTROLLER_REFRESH_SOURCE');
   const matches = await get(io, controllerConsumer + '/pulls?' + new URLSearchParams({
-    state:'open', base:consumer.base, head:owner + ':' + controllerUpdateBranch, per_page:'2',
+    state:'open', base, head:owner + ':' + controllerUpdateBranch, per_page:'2',
   }));
   check(Array.isArray(matches) && matches.length <= 1, 'CONTROLLER_REFRESH_PULLS');
   if (!matches.length) return 'NO_OPEN_PULL';
@@ -390,7 +395,7 @@ export async function refreshControllerPull(io, consumer, version, guard) {
   check(positive(number), 'CONTROLLER_REFRESH_NUMBER');
   const path = controllerConsumer + '/pulls/' + number;
   const original = pull => pull.number === number && pull.state === 'open' && pull.draft === false
-    && pull.auto_merge === null && pull.base?.repo?.id === consumer.id && pull.base.ref === consumer.base
+    && pull.auto_merge === null && pull.base?.repo?.id === consumer.id && pull.base.ref === base
     && pull.head?.repo?.id === consumer.id && pull.head.ref === controllerUpdateBranch
     && pull.user?.id === renovateId && pull.commits === 1 && sha(pull.head.sha);
   const pull = await get(io, path);
@@ -416,6 +421,8 @@ export async function refreshControllerPull(io, consumer, version, guard) {
     check([201,422].includes(created.status) && (await get(io,labelPath)).name === 'rebase', 'CONTROLLER_REFRESH_LABEL');
   }
   await guard();
+  const current = await get(io, controllerConsumer);
+  if (!active(current) || current.default_branch !== base) return 'PRESERVED';
   const latest = await get(io, path);
   if (!original(latest) || latest.head.sha !== pull.head.sha) return 'PRESERVED';
   if (latest.labels.some(label => label.name === 'rebase')) return 'REQUEST_PENDING';

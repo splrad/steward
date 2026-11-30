@@ -179,7 +179,7 @@ test('version-rule failures leave template publication untouched before its writ
 });
 
 test('promotion requests one Renovate refresh on an older, untouched controller PR', async () => {
-  const consumer = { id:1187527897, repository:'splrad/LayerScape', base:'main', pinFile:'.github/workflows/pages.yml' };
+  const consumer = { id:1187527897, repository:'splrad/LayerScape', pinFile:'.github/workflows/pages.yml' };
   const head = {ref:'renovate/validated-controller', sha:sha(21), repo:{id:consumer.id}};
   const pull = {number:9, node_id:'PR', state:'open', draft:false, auto_merge:null, commits:1, user:{id:29139614},
     head, base:{ref:'main', repo:head.repo}, labels:[]};
@@ -188,10 +188,13 @@ test('promotion requests one Renovate refresh on an older, untouched controller 
   let queue = false;
   let writes = 0;
   let labelExists = false;
+  let defaultBranch = 'main';
   const io = {
     async graphql() {return {node:{headRefOid:head.sha, isInMergeQueue:queue, autoMergeRequest:null}};},
     async request(method,path,body) {
       const ok = value => ({status:200,value});
+      if (path === '/repos/splrad/LayerScape') return ok({id:consumer.id,full_name:consumer.repository,
+        archived:false,disabled:false,default_branch:defaultBranch});
       if (path.endsWith('/labels/rebase')) return labelExists ? ok({name:'rebase'}) : {status:404};
       if (path === '/repos/splrad/LayerScape/labels') {
         assert.equal(method,'POST'); assert.equal(body.name,'rebase'); labelExists=true; return {status:201};
@@ -207,6 +210,8 @@ test('promotion requests one Renovate refresh on an older, untouched controller 
   };
   const run = (tag='controller-v21',guard=async()=>{}) => refreshControllerPull(io,consumer,{tag,sha:sha(Number(tag.slice('controller-v'.length)))},guard);
   assert.equal(await run('controller-v20'),'NO_REFRESH');
+  assert.equal(await run('controller-v21',async()=>{defaultBranch='trunk';}),'PRESERVED');
+  defaultBranch='main';
   assert.equal(await run('controller-v21',async()=>{latest={...pull,commits:2};}),'PRESERVED');
   latest=pull; commitAuthor=111;
   assert.equal(await run(),'PRESERVED');
