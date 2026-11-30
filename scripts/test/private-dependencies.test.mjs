@@ -9,6 +9,7 @@ import {dependencyMode,loadPolicy,inventory,checkInventory,highFindings,requireO
 import {upstreamReference,run,assertVerifiedActionTag,main,docker} from '../validation-private-dependencies.mjs';
 import {nodeFindings,miseFindings,miseVersions,archiveInventory,privateNodeTools} from '../private-tool-security.mjs';
 import {npmToolLock} from '../npm-tool-lock.mjs';
+import {assertNpmSelection,prepareSettingsMise,syncMiseProfile} from '../settings-mise-runtime.mjs';
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
 import YAML from 'yaml';
 import {join} from 'node:path';
@@ -16,6 +17,81 @@ import {tmpdir} from 'node:os';
 const SHA='a'.repeat(40),OTHER='b'.repeat(40),policy=await loadPolicy();
 const lock={lockfileVersion:3,packages:{'':{name:'fixture'},'node_modules/demo':{version:'1.0.0',resolved:'https://registry.npmjs.org/demo/-/demo-1.0.0.tgz',dev:true}}};
 const packageResult={package:{name:'demo',version:'1.0.0',ecosystem:'npm'}};
+
+const syncWorkflow = '.github/workflows/settings-sync.yml';
+const validation = YAML.parse(await readFile(new URL('../../.github/workflows/pr-validation-native.yml',import.meta.url),'utf8'));
+const nativeInstall = validation.jobs.dependency.steps.find(step => step.id === 'settings-mise');
+function syncFixture() {
+  return {jobs:{sync:{steps:[
+    {uses:nativeInstall.uses,env:{MISE_SAFE:'1',MISE_NODE_COMPILE:'false'},with:{version:'2026.11.15',env:false}},
+    {run:'npm ci','working-directory':'.safe-settings-code'},
+    {run:'npm run full-sync','working-directory':'.safe-settings-code'},
+  ]}}};
+}
+const workflowBytes = doc => Buffer.from(YAML.stringify(doc));
+
+test('settings sync resolves installer and npm consumer filters with Actions precedence',()=>{
+  const doc = syncFixture(), job = doc.jobs.sync;
+  doc.env = {MISE_ENABLE_TOOLS:'node',MISE_DISABLE_TOOLS:'unused'};
+  job.env = {MISE_ENABLE_TOOLS:'node,npm:npm'};
+  Object.assign(job.steps[0].env,{MISE_ENABLE_TOOLS:'node,npm'});
+  job.steps[2].env = {MISE_ENABLE_TOOLS:''};
+  const profile = syncMiseProfile(workflowBytes(doc));
+  assert.deepEqual(profile.filters,{MISE_ENABLE_TOOLS:'node,npm',MISE_DISABLE_TOOLS:'unused'});
+  assert.deepEqual(profile.consumers.map(c=>c.filters.MISE_ENABLE_TOOLS),['node,npm:npm','']);
+  assert.ok(profile.consumers.every(c=>c.directory==='.safe-settings-code' && c.filters.MISE_DISABLE_TOOLS==='unused'));
+  assert.equal(profile.args,'--locked');
+  assert.deepEqual(syncMiseProfile(workflowBytes(syncFixture())).consumers,[{directory:'.safe-settings-code',filters:{}}]);
+  job.steps[2].env.MISE_ENABLE_TOOLS='${{ inputs.tools }}';
+  assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/LITERAL_FILTER/);
+  const shellFilter = syncFixture();
+  shellFilter.jobs.sync.steps[2].run = 'MISE_ENABLE_TOOLS=node,npm npm run full-sync';
+  assert.throws(()=>syncMiseProfile(workflowBytes(shellFilter)),/declare tool filters/);
+});
+
+test('settings runtime stages exact tool blobs for version, lock and filter changes only',async t=>{
+  const temporary = await mkdtemp(join(tmpdir(),'settings-mise-test-'));
+  t.after(()=>rm(temporary,{recursive:true,force:true}));
+  const base = syncFixture(), graph = Buffer.from('fixture graph\n'), graphDir = '.mise/locks/npm-npm/12.2.3';
+  const files = new Map([['mise.toml','[tools]\n'],['mise.lock','lockfile_version = 3\n'],
+    [graphDir+'/package.json','{}\n'],[graphDir+'/aube-lock.yaml',graph]]);
+  const config = {settings:{lockfile:true,lockfile_platforms:['linux-x64','windows-x64'],node:{compile:false}}};
+  const node = {version:'26.13.1',specifiers:['latest']}, npm = {version:'12.2.3',specifiers:['latest'],
+    aube:{path:graphDir,digest:'sha256:'+createHash('sha256').update(graph).digest('hex')}};
+  let attempt = 0;
+  async function prepare(changes,edit=()=>{}) {
+    const head = syncFixture(); edit(head);
+    const root = join(temporary,String(++attempt));
+    const env = {GITHUB_ENV:root+'-env',GITHUB_OUTPUT:root+'-output'};
+    const result = await prepareSettingsMise({changes,workflow:syncWorkflow,baseWorkflow:workflowBytes(base),
+      readHead:path=>path===syncWorkflow ? workflowBytes(head) : files.get(path),
+      config,lock:{lockfile_version:3},node,npm,root,env});
+    return {result,root,env};
+  }
+  assert.equal((await prepare(['README.md'])).result,undefined);
+  assert.equal((await prepare([syncWorkflow],head=>{head.name='New display name';})).result,undefined);
+  const bump = await prepare([syncWorkflow],head=>{head.jobs.sync.steps[0].with.version='2026.11.16';});
+  assert.equal(bump.result.mise,'2026.11.16');
+  const filtered = await prepare([syncWorkflow],head=>{head.jobs.sync.env={MISE_ENABLE_TOOLS:'node,npm'};});
+  assert.match(await readFile(filtered.env.GITHUB_ENV,'utf8'),/^MISE_ENABLE_TOOLS=node,npm$/m);
+  const consumer = await prepare([syncWorkflow],head=>{head.jobs.sync.steps[2].env={MISE_DISABLE_TOOLS:'npm:npm'};});
+  assert.equal(JSON.parse(await readFile(join(consumer.root,'plan.json'),'utf8')).profile.consumers.length,2);
+  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[0].uses='jdx/mise-action@'+OTHER;}),/ACTION_MISMATCH/);
+  for (const [path,bytes] of files) {
+    const build = await prepare([path]);
+    assert.equal(build.result.version,npm.version);
+    assert.deepEqual(await readFile(join(build.root,'project',path)),Buffer.from(bytes));
+  }
+});
+
+test('the actual CLI must belong to the freshly installed npm even when another npm has the locked version',()=>{
+  const data = join(tmpdir(),'fresh-mise','data'), installed = join(data,'installs','npm-npm','12.2.3');
+  const cli = join(installed,'npm','bin','npm-cli.js'), bundled = join(data,'installs','node','bin','npm-cli.js');
+  assert.doesNotThrow(()=>assertNpmSelection(data,installed,cli,'12.2.3','12.2.3'));
+  assert.throws(()=>assertNpmSelection(data,installed,cli,'12.2.3','11.20.0'),/11.20.0/);
+  assert.throws(()=>assertNpmSelection(data,installed,bundled,'12.2.3','12.2.3'),/own installation/);
+  assert.throws(()=>assertNpmSelection(data,undefined,bundled,'12.2.3','12.2.3'),/own installation/);
+});
 
 const reusableUse='splrad/steward/.github/workflows/product-release.yml@'+SHA;
 const reusablePath='.github/workflows/product-release.yml',actionLockPath='.github/workflows/actions.lock';

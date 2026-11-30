@@ -141,6 +141,7 @@ export async function main(env=process.env,resolveController=validationControlle
       nodeVulnerabilities:JSON.parse((await publicBytes('https://raw.githubusercontent.com/nodejs/security-wg/main/vuln/core/index.json')).toString()),miseAdvisories:[]};
     for(let page=1;page<=10;page++){const rows=await github(`/repos/jdx/mise/security-advisories?per_page=100&page=${page}`,env.GH_TOKEN);supplier.miseAdvisories.push(...rows);if(rows.length<100)break;assert(page<10,'MISE_ADVISORY_PAGINATION');}
     await writeFile(join(out,'supplier-data.json'),JSON.stringify(supplier));
+    let baseWorkflow;
     for(const side of ['base','head']){
       const sha=value.input[side],entries=tree(workspace,sha);(lifecycle?assertLifecycleScope:governanceOnly?assertGovernanceOnlyScope:assertInputScope)(entries.map(e=>e.path));const snapshot={sha,upstream:null,actions:[],coverage:[]};report.snapshots[side]=snapshot;
       const managedPaths=managedOnly?['AGENTS.md','CONTRIBUTING.md','.github/labeler.yml','.github/release-template.md.mustache','.github/workflows/pr-labeler.yml','.github/workflows/pr-title.yml']:['.github/labeler.yml','.github/workflows/pr-labeler.yml'];
@@ -172,6 +173,7 @@ export async function main(env=process.env,resolveController=validationControlle
       }});
       const input=join(temporary,side),output=join(out,side);await mkdir(input,{recursive:true});await mkdir(output,{recursive:true});
       const workflow=managedOnly?null:blob(workspace,entries,item.workflow,true);
+      if(side==='base')baseWorkflow=workflow;
       if(!workflow){
         // An empty seed has no upstream dependency. Never substitute head for missing base.
         assert(managedOnly||side==='base','HEAD_RUNTIME_MISSING');
@@ -240,7 +242,9 @@ export async function main(env=process.env,resolveController=validationControlle
       snapshot.actionsFindings=actionFindings(findings,documents);
       await writeFile(join(output,'zizmor.json'),result.stdout);
       if(entries.some(e=>e.path==='mise.toml'||e.path==='mise.lock')){
-        snapshot.tools=await scanTools({workspace,entries,blob,input,output,documents:workflowDocuments,requiredWorkflow:item.workflow,env,run,docker,image:policy.osvImage,github,supplier});
+        const settingsPull=!managedOnly&&side==='head'&&env.GITHUB_EVENT_NAME==='pull_request'
+          ? {changes:value.input.changedPaths,baseWorkflow,root:join(temporary,'settings-runtime')} : undefined;
+        snapshot.tools=await scanTools({workspace,entries,blob,input,output,documents:workflowDocuments,requiredWorkflow:item.workflow,env,run,docker,image:policy.osvImage,github,supplier,settingsPull});
       }else{
         assert(managedOnly||(side==='base'&&!workflow),'HEAD_TOOL_INPUT_MISSING');snapshot.tools={};
         if(lifecycle){
