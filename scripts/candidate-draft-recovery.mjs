@@ -16,7 +16,7 @@ const workflowFile = 'release-candidate-event.yml', workflowId = 421504821, botI
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const check = (ok, reason) => { if (!ok) throw new Error('CANDIDATE_RECOVERY_' + reason); };
 const recoveryKey = (id, sha) => bodyDigest(JSON.stringify([id, 'push', sha]));
-const prepare = 'Compute or restore the official candidate', generate = 'Draft the release notes with Copilot';
+const prepare = 'Compute or restore the official candidate', generate = 'Draft the release notes with the subscription model';
 const writes = ['Record the draft and check body, version and source', 'Issue the product candidate token',
   'Create or refresh the candidate with validated inputs'];
 
@@ -54,13 +54,15 @@ export function failedDraftJob(run, jobs) {
     job.name !== 'event' || job.status !== 'completed' || job.conclusion !== 'failure' || !Array.isArray(job.steps)) return null;
   const has = (name, conclusion) => job.steps.filter(s => s.name === name).length === 1 &&
     job.steps.find(s => s.name === name).conclusion === conclusion;
-  return has(prepare,'success') && has(generate,'failure') && writes.every(name => has(name,'skipped')) ? job : null;
+  return has(prepare,'success') && (has(generate,'failure') || has('Draft the release notes with Copilot','failure')) && writes.every(name => has(name,'skipped')) ? job : null;
 }
 
 // Only accept the controller's own bounded diagnostic, including the original form without SDK fields.
 export function unknownDraftResponse(log) {
-  const matches = log.split(/\r?\n/).filter(line => /^\d{4}-\d\d-\d\dT[\d:.]+Z RESPONSE_UNKNOWN stage=generate(?: |$)/.test(line));
-  return matches.length === 1 && /^\S+ RESPONSE_UNKNOWN stage=generate(?: sdk_stage=(?:start|auth|models|session|send|response|usage|cleanup|process))?(?: status=(?:408|429|5\d\d))?$/.test(matches[0]);
+  const matches = log.split(/\r?\n/).filter(line => /^\d{4}-\d\d-\d\dT[\d:.]+Z (?:RESPONSE_UNKNOWN|WAIT_AUTH|WAIT_QUOTA) stage=generate(?: |$)/.test(line));
+  if (matches.length !== 1) return false;
+  if (/^\S+ (?:WAIT_AUTH|WAIT_QUOTA) stage=generate$/.test(matches[0])) return true;
+  return /^\S+ RESPONSE_UNKNOWN stage=generate(?: sdk_stage=(?:start|auth|models|session|send|response|usage|cleanup|process))?(?: status=(?:408|429|5\d\d))?$/.test(matches[0]);
 }
 
 const definiteRejections = new Set([400,401,403,404,409,410,422,429]);

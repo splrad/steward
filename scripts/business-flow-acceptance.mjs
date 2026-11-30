@@ -65,7 +65,7 @@ export async function executePlan(p,{root,controllerDirectory,app,modelToken,fet
     // Digest binds the complete read set including native IDs, commits, times and original bodies.
     requireFact(digest(JSON.stringify(sources))===p.sourceSetDigest,'SOURCE_CHANGED');
     const cache=await lib.reconcileQualitySources(state.cache(p.pr),{...context,observedAt:new Date().toISOString()},sources);
-    const store=state.forPull(p.pr),client=boundedClient(lib.copilotQualityClient(controllerDirectory,modelToken),p.maxRequests);
+    const store=state.forPull(p.pr),client=boundedClient(q.subscriptionQualityClient(modelToken),p.maxRequests);
     await store.save(cache);
     await lib.translateQualitySources(cache,client,store,{remaining:p.maxRequests,deadline:Date.now()+180000});
     const pr=(await io.get('/repos/'+p.repository.full_name+'/pulls/'+p.pr)).value;
@@ -88,7 +88,7 @@ export async function main(env=process.env) {
   const root=await mkdtemp(join(tmpdir(),'steward-business-acceptance-'));
   try {
     const app=await lib.nativeReleaseApp(env.STEWARD_APP_PRIVATE_KEY??'');
-    const result=await executePlan(plan,{root,controllerDirectory:directory,app,modelToken:env.STEWARD_COPILOT_TOKEN??''});
+    const result=await executePlan(plan,{root,controllerDirectory:directory,app,modelToken:env.STEWARD_MODEL_TOKEN??''});
     process.stdout.write(JSON.stringify(result)+'\n');
     if(result.status==='INITIALIZED_BASE_CHANGED')process.exitCode=75;
   }finally{await rm(root,{recursive:true,force:true});}

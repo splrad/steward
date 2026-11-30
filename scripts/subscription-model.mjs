@@ -1,0 +1,99 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Octokit } from '@octokit/rest';
+import { qualityBatchInput, validateQualityOutput } from '../packages/runner/dist/index.js';
+import apiVersion from '../config/github-api.json' with {type:'json'};
+
+const repository = {owner:'splrad',repo:'steward-model-jobs'};
+const anchor = '93e8eaa278419b8b9b5ba7178f1f1317b7f91882';
+const model = 'gpt-6.2-sol';
+const run = promisify(execFile);
+
+export function encodeInput(input) {
+  const bytes = Buffer.from(input);
+  const encoded = gzipSync(bytes).toString('base64');
+  return { digest:createHash('sha256').update(bytes).digest('hex'), parts:encoded.match(/.{1,48000}/g) };
+}
+
+// The private installation token can dispatch jobs and stage chunks as private checks.
+// The payload never enters a public workflow input, artifact, or log.
+export function subscriptionClient(token) {
+  if (!token) throw Error('WAIT_AUTH');
+  const github = new Octokit({auth:token,request:{headers:{'x-github-api-version':apiVersion.version}},
+    log:{debug(){},info(){},warn(){},error(){}}});
+  async function preflight() {
+    const {data} = await github.rest.repos.get(repository);
+    if (data.id !== 1477727154 || !data.private || data.archived || data.disabled) throw Error('WAIT_AUTH');
+    return {status:'READY',models:[model]};
+  }
+  async function call(purpose, input) {
+    await preflight();
+    const key = randomUUID(), {digest,parts} = encodeInput(input);
+    const chunks = [];
+    let dispatched = false, finished = false;
+    try {
+      for (const [index,summary] of parts.entries()) {
+        const {data} = await github.rest.checks.create({...repository,name:'Steward model input',
+          head_sha:anchor,external_id:key+'/'+index,status:'completed',conclusion:'neutral',
+          output:{title:'Private model input',summary}});
+        chunks.push(data.id);
+      }
+      // A lost dispatch response is ambiguous. Never repeat this POST here.
+      dispatched = true;
+      const {data:receipt} = await github.request('POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches',{
+        ...repository,workflow_id:'model.yml',ref:'main',
+        inputs:{key,purpose,digest,chunks:JSON.stringify(chunks)}});
+      const id = receipt?.workflow_run_id;
+      if (!Number.isSafeInteger(id) || id < 1) throw Error('RESPONSE_UNKNOWN');
+      const deadline = Date.now()+45*60_000;
+      for (;;) {
+        const {data} = await github.rest.actions.getWorkflowRun({...repository,run_id:id});
+        if (data.event !== 'workflow_dispatch' || data.head_branch !== 'main' || data.repository.id !== 1477727154 ||
+            data.display_title !== 'Model '+key) throw Error('RESPONSE_UNKNOWN');
+        if (data.status === 'completed') {
+          finished = true;
+          if (data.conclusion !== 'success') throw Error('RESPONSE_UNKNOWN');
+          break;
+        }
+        if (Date.now() >= deadline) throw Error('RESPONSE_UNKNOWN');
+        await delay(8000);
+      }
+      const dir = await mkdtemp(join(tmpdir(),'steward-model-result-'));
+      try {
+        await run('gh',['run','download',String(id),'--repo','github.com/splrad/steward-model-jobs',
+          '--name','model-'+key,'--dir',dir],{env:{PATH:process.env.PATH,GH_TOKEN:token,GH_HOST:'github.com',HOME:dir},
+          timeout:90_000,windowsHide:true});
+        const report = JSON.parse(await readFile(join(dir,'result.json'),'utf8'));
+        if (report.key !== key || report.digest !== digest || report.purpose !== purpose || report.model !== model ||
+            report.effort !== (purpose === 'quality' ? 'low':'medium')) throw Error('RESPONSE_UNKNOWN');
+        if (['WAIT_AUTH','WAIT_QUOTA','CONTENT_CONTEXT_LIMIT'].includes(report.status)) throw Error(report.status);
+        if (report.status !== 'RETURNED' || typeof report.text !== 'string') throw Error('RESPONSE_UNKNOWN');
+        return {text:report.text,model,usage:report.usage ?? null};
+      } finally { await rm(dir,{recursive:true,force:true}); }
+    } catch (error) {
+      if (['WAIT_AUTH','WAIT_QUOTA','CONTENT_CONTEXT_LIMIT'].includes(error.message)) throw error;
+      throw Error('RESPONSE_UNKNOWN');
+    } finally {
+      // Allow an already dispatched job to finish reading, even after a caller timeout.
+      if (!dispatched || finished) for (const id of chunks) {
+        await github.rest.checks.update({...repository,check_run_id:id,
+          output:{title:'Private model input',summary:'Consumed'}}).catch(()=>{});
+      }
+    }
+  }
+  return {preflight,call};
+}
+
+export function subscriptionQualityClient(token) {
+  const client = subscriptionClient(token);
+  return {preflight:client.preflight,async call(segments) {
+    const result = await client.call('quality',qualityBatchInput(segments));
+    return {items:validateQualityOutput(JSON.parse(result.text),segments),model:result.model,usage:result.usage};
+  }};
+}

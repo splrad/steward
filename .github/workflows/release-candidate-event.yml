@@ -28,14 +28,13 @@ jobs:
       MISE_ENABLE_TOOLS: node,npm:npm
     if: github.actor_id == '301115370' && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.policy_sha == github.sha && github.workflow_sha == github.sha
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 58
     environment:
       name: steward-release
       deployment: false
     permissions:
       contents: read
       actions: read
-      copilot-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -73,15 +72,21 @@ jobs:
           STEWARD_CENTRAL_TOKEN: ${{ github.token }}
           STEWARD_APP_PRIVATE_KEY: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
         run: node scripts/official-candidate-event.mjs prepare
-      - name: Install and verify the locked Copilot runtime
+      - name: Issue private model job token
+        id: model-token
         if: steps.compute.outputs.mode == 'draft'
-        run: |
-          npm ci --prefix tools/quality-language --ignore-scripts --no-audit --no-fund
-          npm run verify:runtime --prefix tools/quality-language
-      - name: Draft the release notes with Copilot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liuSr0qd4WLJdZhH
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: splrad
+          repositories: steward-model-jobs
+          permission-actions: write
+          permission-checks: write
+      - name: Draft the release notes with the subscription model
         if: steps.compute.outputs.mode == 'draft'
         env:
-          STEWARD_COPILOT_TOKEN: ${{ github.token }}
+          STEWARD_MODEL_TOKEN: ${{ steps.model-token.outputs.token }}
         run: node scripts/official-candidate-event.mjs generate
       - name: Record the draft and check body, version and source
         id: check

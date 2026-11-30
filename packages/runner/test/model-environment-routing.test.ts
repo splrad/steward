@@ -7,7 +7,7 @@ it.each([
   ['pr-release-impact.yml', 'classify', 'steward-release-notes'],
   ['ai-identity-acceptance.yml', 'quality', 'steward-release-notes'],
   ['ai-identity-acceptance.yml', 'release', 'steward-release'],
-])('%s routes its native job token only into its model consumer step', async (file, key, environment) => {
+])('%s routes its private model token only into its model consumer step', async (file, key, environment) => {
   const workflow = parse(await readFile(`.github/workflows/${file}`, 'utf8'));
   const job = workflow.jobs[key];
   expect(job.environment).toEqual({ name: environment, deployment: false });
@@ -30,25 +30,29 @@ it.each([
   expect(workflow.env).toBeUndefined();
   if (file === 'pr-release-impact.yml') expect(job.env).toEqual({ MISE_ENABLE_TOOLS: 'node,npm:npm' });
   else expect(job.env).toBeUndefined();
-  const consumers = job.steps.filter((step: {env?: Record<string, string>}) => step.env?.STEWARD_COPILOT_TOKEN);
+  const consumers = job.steps.filter((step: {env?: Record<string, string>}) => step.env?.STEWARD_MODEL_TOKEN);
   expect(consumers).toHaveLength(1);
-  expect(consumers[0].env.STEWARD_COPILOT_TOKEN).toBe('${{ github.token }}');
+  expect(consumers[0].env.STEWARD_MODEL_TOKEN).toBe('${{ steps.model-token.outputs.token }}');
   if (file === 'pr-release-impact.yml') {
     expect(consumers[0].run).toBe('node scripts/pr-release-impact.mjs');
-    expect(job.permissions).toEqual({ contents: 'read', 'copilot-requests': 'write' });
+    expect(job.permissions).toEqual({ contents: 'read' });
   }
   if (file === 'ai-identity-acceptance.yml') {
     expect(consumers[0].run).toBe(`node tools/quality-language/identity-acceptance.mjs ${key}`);
-    expect(JSON.stringify(job)).not.toMatch(/secrets\./);
+    expect(JSON.stringify(consumers[0])).not.toMatch(/secrets\./);
   }
-  expect(job.permissions['copilot-requests']).toBe('write');
+  expect(job.permissions['copilot-requests']).toBeUndefined();
   expect(workflow.permissions['copilot-requests']).toBeUndefined();
   expect(Object.keys(workflow.on).every(event => ['push', 'schedule', 'workflow_dispatch'].includes(event))).toBe(true);
   const secretSteps = job.steps.filter((step: unknown) => step !== consumers[0] && /secrets\./.test(JSON.stringify(step)));
-  expect(secretSteps).toHaveLength(0);
+  expect(secretSteps).toHaveLength(1);
+  const issue = secretSteps[0];
+  expect(issue.id).toBe('model-token');
+  expect(issue.with).toMatchObject({owner:'splrad',repositories:'steward-model-jobs','permission-actions':'write','permission-checks':'write'});
+  expect(issue.with['private-key']).toBe('${{ secrets.STEWARD_APP_PRIVATE_KEY }}');
 });
 
-it('only the production and explicitly gated acceptance jobs receive native Copilot permission', async () => {
+it('model jobs no longer grant repository Copilot request permission', async () => {
   const consumers: string[] = [];
   for (const file of await readdir('.github/workflows')) {
     if (!/\.ya?ml$/.test(file)) continue;
@@ -58,7 +62,5 @@ it('only the production and explicitly gated acceptance jobs receive native Copi
       if (job.permissions?.['copilot-requests']) consumers.push(`${file}/${key}`);
     }
   }
-  expect(consumers.sort()).toEqual(['ai-identity-acceptance.yml/quality', 'ai-identity-acceptance.yml/release',
-    'business-flow-acceptance.yml/acceptance', 'pr-release-impact.yml/classify',
-    'quality-language-summary.yml/quality-summary', 'release-candidate-event.yml/event']);
+  expect(consumers).toEqual([]);
 });
