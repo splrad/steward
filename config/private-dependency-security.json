@@ -6,6 +6,20 @@
       "repository": "splrad/steward-settings",
       "upstream": "github-community-projects/safe-settings",
       "workflow": ".github/workflows/settings-sync.yml",
+      "runtimePreparations": [
+        {
+          "purpose": "Read source event metadata",
+          "directory": ".",
+          "phase": "before-install",
+          "sha256": "7f56cc4cb2757fe29755cbe32b975656f64f289e28065a72a280622b71f680e4"
+        },
+        {
+          "purpose": "Apply the reviewed upstream package lock exception",
+          "directory": ".safe-settings-code",
+          "phase": "after-install",
+          "sha256": "6ba93f29d30cfc270454892c8e07298214f3b27f0456103880abd07b2c8d290d"
+        }
+      ],
       "lockException": {
         "manifestPath": "safe-settings/upstream-lock-exception.json",
         "manifestSha256": "bebf083589f3e965bba3f979e0b84d954619c8a7cc1c7dcdce3733307729bfa6",
