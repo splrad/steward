@@ -13,10 +13,12 @@ import apiVersion from '../config/github-api.json' with {type:'json'};
 const repository = {owner:'splrad',repo:'steward-model-jobs'};
 const anchor = '93e8eaa278419b8b9b5ba7178f1f1317b7f91882';
 const model = 'gpt-6.2-sol';
+const workerSha = 'ae0d066428a14ae956cac7080ed30f8dbb126541';
 const run = promisify(execFile);
 
 export function encodeInput(input) {
   const bytes = Buffer.from(input);
+  if(bytes.length>8*1024*1024)throw Error('CONTENT_CONTEXT_LIMIT');
   const encoded = gzipSync(bytes).toString('base64');
   return { digest:createHash('sha256').update(bytes).digest('hex'), parts:encoded.match(/.{1,48000}/g) };
 }
@@ -34,6 +36,8 @@ export function subscriptionClient(token) {
   async function preflight() {
     const {data} = await github.rest.repos.get(repository);
     if (data.id !== 1477727154 || !data.private || data.archived || data.disabled) throw Error('WAIT_AUTH');
+    const {data:main}=await github.rest.git.getRef({...repository,ref:'heads/main'});
+    if(main.object.type!=='commit'||main.object.sha!==workerSha)throw Error('MODEL_WORKER_REVISION');
     return {status:'READY',models:[model]};
   }
   async function call(purpose, input) {
@@ -44,22 +48,31 @@ export function subscriptionClient(token) {
     try {
       for (const [index,summary] of parts.entries()) {
         const {data} = await github.rest.checks.create({...repository,name:'Steward model input',
-          head_sha:anchor,external_id:key+'/'+index,status:'completed',conclusion:'neutral',
+          head_sha:workerSha,external_id:key+'/'+index,status:'completed',conclusion:'neutral',
           output:{title:'Private model input',summary}});
         chunks.push(data.id);
       }
       // A lost dispatch response is ambiguous. Never repeat this POST here.
       dispatched = true;
       const {data:receipt} = await github.request('POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches',{
-        ...repository,workflow_id:'model.yml',ref:'main',
-        inputs:{key,purpose,digest,chunks:JSON.stringify(chunks)}});
-      const id = receipt?.workflow_run_id;
+        ...repository,workflow_id:'model.yml',ref:'main',headers:{'x-github-api-version':apiVersion.version},
+        inputs:{key,purpose,digest,chunks:JSON.stringify(chunks),worker_sha:workerSha}});
+      let id = receipt?.workflow_run_id;
+      if(!id){
+        for(let attempt=0;attempt<12&&!id;attempt++){
+          const {data}=await github.rest.actions.listWorkflowRuns({...repository,workflow_id:'model.yml',event:'workflow_dispatch',branch:'main',head_sha:workerSha,per_page:100});
+          const matches=data.workflow_runs.filter(row=>row.display_title==='Model '+key && row.head_sha===workerSha);
+          if(matches.length>1)throw Error('RESPONSE_UNKNOWN');
+          id=matches[0]?.id;
+          if(!id)await delay(2500);
+        }
+      }
       if (!Number.isSafeInteger(id) || id < 1) throw Error('RESPONSE_UNKNOWN');
       const deadline = Date.now()+45*60_000;
       for (;;) {
         const {data} = await github.rest.actions.getWorkflowRun({...repository,run_id:id});
         if (data.event !== 'workflow_dispatch' || data.head_branch !== 'main' || data.repository.id !== 1477727154 ||
-            data.display_title !== 'Model '+key) throw Error('RESPONSE_UNKNOWN');
+            data.head_sha !== workerSha || data.display_title !== 'Model '+key) throw Error('RESPONSE_UNKNOWN');
         if (data.status === 'completed') {
           finished = true;
           if (data.conclusion !== 'success') throw Error('RESPONSE_UNKNOWN');
@@ -137,6 +150,8 @@ export async function resumePending(github,central){
       await central.rest.actions.createWorkflowDispatch({owner:'splrad',repo:'steward',workflow_id:'pr-release-impact.yml',ref:'main',inputs});
     }catch(error){
       if([401,403,404,409,422,429].includes(error.status))await deferOn(github,inputs);
+      else await github.rest.checks.update({...repository,check_run_id:check.id,status:'completed',conclusion:'action_required',
+        output:{title:'PR classification dispatch needs reconciliation',summary:inputs.group}});
       throw Error('CLASSIFICATION_RETRY_DISPATCH_UNCONFIRMED');
     }
   }

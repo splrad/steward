@@ -54,6 +54,7 @@ jobs:
           repositories: steward-model-jobs
           permission-actions: write
           permission-checks: write
+          permission-contents: read
       - name: Execute one fixed synthetic identity sample
         env:
           STEWARD_MODEL_TOKEN: ${{ steps.model-token.outputs.token }}
@@ -107,6 +108,7 @@ jobs:
           repositories: steward-model-jobs
           permission-actions: write
           permission-checks: write
+          permission-contents: read
       - name: Execute one fixed synthetic identity sample
         env:
           STEWARD_MODEL_TOKEN: ${{ steps.model-token.outputs.token }}

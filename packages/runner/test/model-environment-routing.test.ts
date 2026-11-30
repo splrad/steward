@@ -73,7 +73,7 @@ it('claims each deferred delivery before dispatch and requeues only definite ref
   for(const status of [200,403,503]){
     const calls:string[]=[];
     const github={paginate:async()=>[check,{...check,id:2},{...check,app:{id:1}}],
-      rest:{checks:{listForRef:()=>{},update:async()=>{calls.push('reserve');},create:async()=>{calls.push('pending');}}}};
+      rest:{checks:{listForRef:()=>{},update:async(r:any)=>{calls.push(r.conclusion==='action_required'?'reconcile':'reserve');},create:async()=>{calls.push('pending');}}}};
     const central={rest:{actions:{createWorkflowDispatch:async(request:any)=>{
       expect(request.inputs).toEqual({delivery,group});expect(request.ref).toBe('main');calls.push('dispatch');
       if(status!==200)throw Object.assign(Error(),{status});
@@ -83,7 +83,7 @@ it('claims each deferred delivery before dispatch and requeues only definite ref
       expect(calls).toEqual(['reserve','dispatch','reserve']);
     }else{
       await expect(resumePending(github,central)).rejects.toThrow('DISPATCH_UNCONFIRMED');
-      expect(calls).toEqual(status===403?['reserve','dispatch','pending']:['reserve','dispatch']);
+      expect(calls).toEqual(status===403?['reserve','dispatch','pending']:['reserve','dispatch','reconcile']);
     }
   }
 });

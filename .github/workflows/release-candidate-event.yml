@@ -83,6 +83,7 @@ jobs:
           repositories: steward-model-jobs
           permission-actions: write
           permission-checks: write
+          permission-contents: read
       - name: Draft the release notes with the subscription model
         if: steps.compute.outputs.mode == 'draft'
         env:

@@ -52,6 +52,7 @@ jobs:
           repositories: steward-model-jobs
           permission-actions: write
           permission-checks: write
+          permission-contents: read
       - name: Classify the current pull request
         env:
           STEWARD_CENTRAL_TOKEN: ${{ github.token }}

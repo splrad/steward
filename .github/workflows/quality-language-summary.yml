@@ -58,6 +58,7 @@ jobs:
           repositories: steward-model-jobs
           permission-actions: write
           permission-checks: write
+          permission-contents: read
       - name: Read and summarize native quality findings
         env:
           STEWARD_APP_PRIVATE_KEY: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
