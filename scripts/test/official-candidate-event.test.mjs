@@ -364,17 +364,17 @@ test('requires the official switch and the native product declaration to select 
   assert.deepEqual(maintenance.jobs['candidate-draft'].env, { MISE_ENABLE_TOOLS: 'node,npm:npm' });
   const steps = workflow.jobs.event.steps;
   assert.equal(steps.find(step => step.id === 'candidate-token').if, "steps.check.outputs.mode == 'write'");
-  assert.equal(workflow.jobs.event.permissions['copilot-requests'], 'write');
+  assert.equal(workflow.jobs.event.permissions['copilot-requests'], undefined);
   const secretSteps = steps.filter(step => /secrets\./.test(JSON.stringify(step)));
-  assert.deepEqual(secretSteps.map(step => step.id), ['product', 'compute', 'check', 'candidate-token', undefined]);
+  assert.deepEqual(secretSteps.map(step => step.id), ['product', 'compute', 'model-token', 'check', 'candidate-token', undefined]);
   for (const step of secretSteps) assert.deepEqual(JSON.stringify(step).match(/secrets\.[A-Z_0-9]+/g), ['secrets.STEWARD_APP_PRIVATE_KEY']);
   const centralReads = steps.filter(step => step.env?.STEWARD_CENTRAL_TOKEN);
   assert.deepEqual(centralReads.map(step => step.run.split(' ').at(-1)), ['identify', 'prepare', 'check', 'write']);
   for (const step of centralReads) assert.equal(step.env.STEWARD_CENTRAL_TOKEN, '${{ github.token }}');
   assert.ok(!steps.some(step => /release-please-action/.test(step.uses ?? '')));
-  const model = steps.filter(step => step.env?.STEWARD_COPILOT_TOKEN);
+  const model = steps.filter(step => step.env?.STEWARD_MODEL_TOKEN);
   assert.equal(model.length, 1);
-  assert.deepEqual(model[0].env, { STEWARD_COPILOT_TOKEN: '${{ github.token }}' });
+  assert.deepEqual(model[0].env, { STEWARD_MODEL_TOKEN: '${{ steps.model-token.outputs.token }}' });
   assert.equal(model[0].if, "steps.compute.outputs.mode == 'draft'");
 });
 

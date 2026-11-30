@@ -3,7 +3,8 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Octokit } from '@octokit/rest';
 import apiVersion from '../config/github-api.json' with { type: 'json' };
-import { copilotReleaseClient, nativeReleaseApp } from '../packages/runner/dist/index.js';
+import { deferClassification, subscriptionClient } from './subscription-model.mjs';
+import { nativeReleaseApp } from '../packages/runner/dist/index.js';
 import { authenticatedBotIdentityTransport } from './steward-bot-identity.mjs';
 
 const label = 'Internal';
@@ -87,7 +88,10 @@ export async function classifyPull(target, io, classify) {
         decision = result.decision;
       }
     }
-  } catch { unavailable = true; }
+  } catch (error) {
+    if (['WAIT_AUTH','WAIT_QUOTA'].includes(error.message)) throw error;
+    unavailable = true;
+  }
   const writable = async () => {
     const now = await state();
     return now && !now.manual && now.eventId === before.eventId && now.pr.title === before.pr.title &&
@@ -140,12 +144,20 @@ async function main(env) {
   const {sender, inputs} = JSON.parse(await readFile(env.GITHUB_EVENT_PATH,'utf8'));
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || sender?.id !== appBot || env.GITHUB_ACTOR_ID !== String(appBot) ||
       env.GITHUB_REPOSITORY_ID !== '1296724484' || env.GITHUB_REF !== 'refs/heads/main') throw Error('IMPACT_DISPATCH');
-  const app = await nativeReleaseApp(env.STEWARD_APP_PRIVATE_KEY, authenticatedBotIdentityTransport(fetch,env.STEWARD_COPILOT_TOKEN));
+  const app = await nativeReleaseApp(env.STEWARD_APP_PRIVATE_KEY, authenticatedBotIdentityTransport(fetch,env.STEWARD_CENTRAL_TOKEN));
   const target = impactTarget(await app.readPullDelivery(inputs.delivery));
   if (!target) return;
-  const sdk = copilotReleaseClient(process.cwd(), env.STEWARD_COPILOT_TOKEN, 'classify');
-  const outcome = await app.forRepository(target.repositoryId, token => classifyPull(target, impactIO(target, token), sdk.call),'release-label');
-  process.stdout.write('Release impact classification: ' + outcome + '\n');
+  const sdk = subscriptionClient(env.STEWARD_MODEL_TOKEN);
+  try {
+    const outcome = await app.forRepository(target.repositoryId, token => classifyPull(target, impactIO(target, token), input=>sdk.call('classify',input)),'release-label');
+    process.stdout.write('Release impact classification: ' + outcome + '\n');
+  } catch(error) {
+    if(['WAIT_AUTH','WAIT_QUOTA'].includes(error.message))await deferClassification(env.STEWARD_MODEL_TOKEN,inputs);
+    throw error;
+  }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
-  main(process.env).catch(() => { process.stderr.write('IMPACT_CLASSIFICATION_UNAVAILABLE\n'); process.exitCode = 1; });
+  main(process.env).catch(error => {
+    const message=['WAIT_AUTH','WAIT_QUOTA'].includes(error.message)?error.message:'IMPACT_CLASSIFICATION_UNAVAILABLE';
+    process.stderr.write(message+'\n'); process.exitCode=1;
+  });

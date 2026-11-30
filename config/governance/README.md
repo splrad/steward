@@ -12,7 +12,7 @@
 
 部署时先保存当前规则恢复点，再核对受信验证和标题入口在准确 PR/head 上的结果。先启用独立标题规则并读回其生效范围，再从基础规则移除标题检查。脚本生成请求正文，执行顺序由维护者控制。请求正文使用原生 `sha` 固定 required workflow 来源。具体字段参考 [GitHub 组织 Rulesets API](https://docs.github.com/en/rest/orgs/rules)。
 
-组织所需 Native Validation 对 `.github/workflows/pr-title.yml` 的改动、移除和重命名执行既有配置授权。Copier 递送 PR 由管理员或已授权的委托人审核实际 head，并通过现有配置审核入口确认。GitHub 状态规则按检查名和 App 匹配，配置授权由已固定来源的 Native Validation 执行。
+Copier 递送 PR 新增、修改或移除 `.github/workflows/pr-title.yml` 时，Native Validation 直接运行适用检查。GitHub 状态规则按检查名和 App 匹配结果，合并所需的批准由原生 PR 审查规则处理。
 
 ## Actions 事件策略采用
 

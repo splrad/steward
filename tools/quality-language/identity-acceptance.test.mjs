@@ -5,10 +5,10 @@ import YAML from 'yaml';
 import { assertAdmission, acceptIdentity } from './identity-acceptance.mjs';
 
 const sha = 'a'.repeat(40);
-const env = { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'splrad/steward', GITHUB_REPOSITORY_ID: '1296724484', GITHUB_REF: 'refs/heads/main', GITHUB_RUN_ATTEMPT: '1', GITHUB_RUN_ID: '123', ACCEPT_TWO_REQUESTS: 'true', APPROVED_SHA: sha, GITHUB_SHA: sha, WORKFLOW_SHA: sha, STEWARD_COPILOT_TOKEN: 'fixture' };
+const env = { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'splrad/steward', GITHUB_REPOSITORY_ID: '1296724484', GITHUB_REF: 'refs/heads/main', GITHUB_RUN_ATTEMPT: '1', GITHUB_RUN_ID: '123', ACCEPT_TWO_REQUESTS: 'true', APPROVED_SHA: sha, GITHUB_SHA: sha, WORKFLOW_SHA: sha, STEWARD_MODEL_TOKEN: 'fixture' };
 test('admission fails before touching any adapter for missing or mismatched authority', async () => {
   assertAdmission('quality', env);
-  for (const [key, value] of Object.entries({ GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: 'other/repo', GITHUB_REPOSITORY_ID: '1', GITHUB_REF: 'refs/heads/topic', GITHUB_RUN_ATTEMPT: '2', GITHUB_RUN_ID: '', ACCEPT_TWO_REQUESTS: 'false', APPROVED_SHA: 'b'.repeat(40), WORKFLOW_SHA: 'b'.repeat(40), STEWARD_COPILOT_TOKEN: '' })) {
+  for (const [key, value] of Object.entries({ GITHUB_EVENT_NAME: 'push', GITHUB_REPOSITORY: 'other/repo', GITHUB_REPOSITORY_ID: '1', GITHUB_REF: 'refs/heads/topic', GITHUB_RUN_ATTEMPT: '2', GITHUB_RUN_ID: '', ACCEPT_TWO_REQUESTS: 'false', APPROVED_SHA: 'b'.repeat(40), WORKFLOW_SHA: 'b'.repeat(40), STEWARD_MODEL_TOKEN: '' })) {
     await assert.rejects(acceptIdentity('quality', { ...env, [key]: value }, {}), /ADMISSION_DENIED/);
   }
   assert.throws(() => assertAdmission('arbitrary', env), /ADMISSION_DENIED/);
@@ -59,12 +59,12 @@ test('workflow is manual only, sequential, least privilege and never invokes coo
   assert.equal(workflow.on.workflow_dispatch.inputs.authorize_two_requests.default, false);
   assert.equal(workflow.jobs.release.needs, 'quality');
   for (const [purpose, job] of Object.entries(workflow.jobs)) {
-    assert.deepEqual(job.permissions, { contents: 'read', 'copilot-requests': 'write' });
+    assert.deepEqual(job.permissions, { contents: 'read' });
     assert.equal(job.environment.name, purpose === 'quality' ? 'steward-release-notes' : 'steward-release');
     assert.match(job.if, /github.run_attempt == 1/);
     assert.match(job.if, /inputs.approved_sha == github.sha/);
-    assert.equal(job.steps.filter(s => s.env?.STEWARD_COPILOT_TOKEN).length, 1);
+    assert.equal(job.steps.filter(s => s.env?.STEWARD_MODEL_TOKEN).length, 1);
     for (const step of job.steps.filter(s => s.uses)) assert.match(step.uses, /@[a-f0-9]{40}$/);
   }
-  assert.doesNotMatch(text, /secrets\.|release-coordinator|quality-language-summary\.mjs/);
+  assert.doesNotMatch(text, /release-coordinator|quality-language-summary\.mjs/);
 });
