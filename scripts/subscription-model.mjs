@@ -13,7 +13,7 @@ import apiVersion from '../config/github-api.json' with {type:'json'};
 const repository = {owner:'splrad',repo:'steward-model-jobs'};
 const anchor = '93e8eaa278419b8b9b5ba7178f1f1317b7f91882';
 const model = 'gpt-6.2-sol';
-const workerSha = 'ae0d066428a14ae956cac7080ed30f8dbb126541';
+const workerTests = {id:435581626, path:'.github/workflows/test.yml'};
 const run = promisify(execFile);
 
 export function encodeInput(input) {
@@ -31,13 +31,34 @@ function privateClient(token) {
     log:{debug(){},info(){},warn(){},error(){}}});
 }
 
-export async function preflightWorker(github) {
+export async function preflightWorker(github, pause = delay) {
   try {
     const {data}=await github.rest.repos.get(repository);
     if(data.id!==1477727154 || !data.private || data.archived || data.disabled) throw Error('WAIT_AUTH');
-    const {data:main}=await github.rest.git.getRef({...repository,ref:'heads/main'});
-    if(main.object.type!=='commit' || main.object.sha!==workerSha) throw Error('MODEL_WORKER_REVISION');
-    return {status:'READY',models:[model]};
+    const {data:branch} = await github.rest.repos.getBranch({...repository, branch:'main'});
+    const workerSha = branch.commit.sha;
+    if (branch.name !== 'main' || !branch.protected || !/^[a-f0-9]{40}$/.test(workerSha)) {
+      throw Error('MODEL_WORKER_REVISION');
+    }
+    let proof;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const {data:runs} = await github.rest.actions.listWorkflowRuns({...repository,
+        workflow_id:workerTests.id, branch:'main', event:'push', head_sha:workerSha, per_page:1});
+      proof = runs.workflow_runs[0];
+      if (proof?.status === 'completed') break;
+      if (attempt < 29) await pause(5000);
+    }
+    if (!proof || proof.workflow_id !== workerTests.id || proof.path !== workerTests.path ||
+        proof.repository?.id !== data.id || proof.head_repository?.id !== data.id ||
+        proof.head_sha !== workerSha || proof.head_branch !== 'main' || proof.event !== 'push' ||
+        proof.status !== 'completed' || proof.conclusion !== 'success') throw Error('MODEL_WORKER_REVISION');
+    const {data:attempt} = await github.rest.actions.listJobsForWorkflowRunAttempt({...repository,
+      run_id:proof.id, attempt_number:proof.run_attempt, per_page:100});
+    if (attempt.total_count !== attempt.jobs.length || !attempt.jobs.some(job =>
+      job.name === 'test' && job.head_sha === workerSha && job.status === 'completed' && job.conclusion === 'success')) {
+      throw Error('MODEL_WORKER_REVISION');
+    }
+    return {status:'READY', models:[model], workerSha};
   }catch(error){
     if([401,403,404].includes(error.status)) throw Error('WAIT_AUTH');
     if(['WAIT_AUTH','MODEL_WORKER_REVISION'].includes(error.message)) throw error;
@@ -47,7 +68,7 @@ export async function preflightWorker(github) {
 
 // GitHub may acknowledge a dispatch before the run and its evaluated title are visible.
 // Only read after the single POST. A private receipt must match the complete run identity.
-export async function findModelRun(github, key, receiptId, pause = delay) {
+export async function findModelRun(github, key, receiptId, workerSha, pause = delay) {
   const expectedId = receiptId == null ? null : Number(receiptId);
   if (expectedId !== null && (!Number.isSafeInteger(expectedId) || expectedId < 1)) {
     throw Error('RESPONSE_UNKNOWN');
@@ -57,7 +78,7 @@ export async function findModelRun(github, key, receiptId, pause = delay) {
     try {
       const {data} = await github.rest.actions.listWorkflowRuns({
         ...repository, workflow_id:'model.yml', event:'workflow_dispatch', branch:'main',
-        head_sha:workerSha, per_page:100,
+        per_page:100,
       });
       rows = data.workflow_runs;
     } catch (error) {
@@ -65,13 +86,27 @@ export async function findModelRun(github, key, receiptId, pause = delay) {
       rows = [];
     }
     const matches = rows.filter(row => row.display_title === 'Model '+key &&
-      row.repository?.id === 1477727154 && row.head_sha === workerSha &&
+      row.repository?.id === 1477727154 &&
       row.event === 'workflow_dispatch' && row.head_branch === 'main' &&
       row.path === '.github/workflows/model.yml');
     if (matches.length > 1 || (matches.length === 1 && expectedId !== null && matches[0].id !== expectedId)) {
       throw Error('RESPONSE_UNKNOWN');
     }
-    if (matches.length === 1) return matches[0].id;
+    if (matches.length === 1) {
+      const row = matches[0];
+      if (row.head_sha === workerSha) return row.id;
+      if (row.status === 'completed') {
+        // workflow_dispatch accepts a branch or tag. Rebind only with native evidence
+        // that the private worker's SHA guard skipped every step of the original job.
+        const {data} = await github.rest.actions.listJobsForWorkflowRunAttempt({...repository,
+          run_id:row.id, attempt_number:row.run_attempt, per_page:100});
+        const [job] = data.jobs;
+        if (data.total_count === 1 && data.jobs.length === 1 && job.name === 'generate' &&
+            job.head_sha === row.head_sha && job.status === 'completed' && job.conclusion === 'skipped' &&
+            Array.isArray(job.steps) && job.steps.length === 0) throw Error('MODEL_WORKER_MOVED_BEFORE_EXECUTION');
+        throw Error('RESPONSE_UNKNOWN');
+      }
+    }
     if (attempt < 14) await pause(2500);
   }
   throw Error('RESPONSE_UNKNOWN');
@@ -80,8 +115,8 @@ export async function findModelRun(github, key, receiptId, pause = delay) {
 export function subscriptionClient(token) {
   const github=privateClient(token);
   const preflight=()=>preflightWorker(github);
-  async function call(purpose, input) {
-    await preflight();
+  async function callOnce(purpose, input) {
+    const {workerSha} = await preflight();
     const key = randomUUID(), {digest,parts} = encodeInput(input);
     const chunks = [];
     let dispatched = false, finished = false;
@@ -104,7 +139,7 @@ export function subscriptionClient(token) {
         if (error.status >= 400 && error.status < 500 && error.status !== 408) throw error;
         // A transport or server error can arrive after GitHub accepted the request.
       }
-      const id = await findModelRun(github, key, receiptId);
+      const id = await findModelRun(github, key, receiptId, workerSha);
       const deadline = Date.now()+45*60_000;
       for (;;) {
         const {data} = await github.rest.actions.getWorkflowRun({...repository,run_id:id});
@@ -131,6 +166,7 @@ export function subscriptionClient(token) {
         return {text:report.text,model,usage:report.usage ?? null};
       } finally { await rm(dir,{recursive:true,force:true}); }
     } catch (error) {
+      if (error.message === 'MODEL_WORKER_MOVED_BEFORE_EXECUTION') { finished = true; throw error; }
       if (['WAIT_AUTH','WAIT_QUOTA','CONTENT_CONTEXT_LIMIT'].includes(error.message)) throw error;
       throw Error('RESPONSE_UNKNOWN');
     } finally {
@@ -139,6 +175,13 @@ export function subscriptionClient(token) {
         await github.rest.checks.update({...repository,check_run_id:id,
           output:{title:'Private model input',summary:'Consumed'}}).catch(()=>{});
       }
+    }
+  }
+  async function call(purpose,input) {
+    try { return await callOnce(purpose,input); }
+    catch (error) {
+      if (error.message !== 'MODEL_WORKER_MOVED_BEFORE_EXECUTION') throw error;
+      return callOnce(purpose,input);
     }
   }
   return {preflight,call};
@@ -159,13 +202,39 @@ export function classificationLocator({delivery,group}){
   return {delivery,group};
 }
 
-export async function deferClassification(token,inputs){
-  return deferOn(privateClient(token),inputs);
+function retryRecord(check) {
+  const raw = check.output?.summary ?? '';
+  if (!raw.startsWith('{')) return classificationLocator({delivery:check.external_id, group:raw});
+  const record = JSON.parse(raw);
+  const locator = classificationLocator({delivery:check.external_id, group:record.group});
+  const {repositoryId, number, head} = record;
+  if (![repositoryId,number].every(n => Number.isSafeInteger(n) && n > 0) || !/^[a-f0-9]{40}$/.test(head)) {
+    throw Error('INVALID_CLASSIFICATION_LOCATOR');
+  }
+  return {...locator, repositoryId, number, head};
 }
-async function deferOn(github,inputs){
-  const locator=classificationLocator(inputs);
+
+export async function readRetryTarget(token, id, group) {
+  const {data:check} = await privateClient(token).rest.checks.get({...repository,check_run_id:id});
+  if (check.id !== id || check.app?.id !== 4243096 || check.head_sha !== anchor || check.name !== pendingName ||
+      !['in_progress','completed'].includes(check.status)) throw Error('INVALID_CLASSIFICATION_LOCATOR');
+  const record = retryRecord(check);
+  if (!record.repositoryId || record.group !== group) throw Error('INVALID_CLASSIFICATION_LOCATOR');
+  return check.status === 'completed' ? null : record;
+}
+
+export async function finishRetry(token,id) {
+  await privateClient(token).rest.checks.update({...repository,check_run_id:id,status:'completed',conclusion:'success'});
+}
+
+export async function deferClassification(token, inputs, target) {
+  return deferOn(privateClient(token), {...inputs,repositoryId:target.repositoryId,number:target.number,head:target.head});
+}
+async function deferOn(github, record) {
+  const {delivery,group} = classificationLocator(record);
+  const summary = record.repositoryId ? JSON.stringify({group,repositoryId:record.repositoryId,number:record.number,head:record.head}) : group;
   await github.rest.checks.create({...repository,name:pendingName,head_sha:anchor,
-    external_id:locator.delivery,status:'in_progress',output:{title:pendingName,summary:locator.group}});
+    external_id:delivery,status:'in_progress',output:{title:pendingName,summary}});
 }
 
 export async function resumeClassifications(privateToken,dispatchToken){
@@ -177,18 +246,32 @@ export async function resumePending(github,central){
   const seen=new Set();
   for(const check of checks){
     if(check.app?.id!==4243096||check.head_sha!==anchor||check.name!==pendingName||check.status!=='in_progress') continue;
-    const inputs=classificationLocator({delivery:check.external_id,group:check.output?.summary});
+    const record=retryRecord(check);
+    const inputs={delivery:record.repositoryId ? 'retry-'+check.id : record.delivery,group:record.group};
+    if (record.repositoryId) {
+      const saved = JSON.parse(check.output.summary);
+      if (Number(saved.nextAttemptAt) > Date.now()) continue;
+      // The receiver acknowledges this item after applying or retiring it. A cancelled runner
+      // or lost dispatch response leaves it recoverable. Repeated deliveries share one PR queue.
+      const summary = JSON.stringify({...saved,nextAttemptAt:Date.now()+60*60_000});
+      await github.rest.checks.update({...repository,check_run_id:check.id,
+        output:{title:pendingName,summary}});
+      await central.rest.actions.createWorkflowDispatch({owner:'splrad',repo:'steward',
+        workflow_id:'pr-release-impact.yml',ref:'main',inputs});
+      seen.add(record.delivery);
+      continue;
+    }
     // Claim before sending. If the dispatch response is lost a maintainer can reconcile by delivery.
     await github.rest.checks.update({...repository,check_run_id:check.id,status:'completed',conclusion:'neutral',
-      output:{title:'PR classification retry reserved',summary:inputs.group}});
-    if(seen.has(inputs.delivery))continue;
-    seen.add(inputs.delivery);
+      output:{title:'PR classification retry reserved',summary:check.output.summary}});
+    if(seen.has(record.delivery))continue;
+    seen.add(record.delivery);
     try{
       await central.rest.actions.createWorkflowDispatch({owner:'splrad',repo:'steward',workflow_id:'pr-release-impact.yml',ref:'main',inputs});
     }catch(error){
-      if([401,403,404,409,422,429].includes(error.status))await deferOn(github,inputs);
+      if([401,403,404,409,422,429].includes(error.status))await deferOn(github,record);
       else await github.rest.checks.update({...repository,check_run_id:check.id,status:'completed',conclusion:'action_required',
-        output:{title:'PR classification dispatch needs reconciliation',summary:inputs.group}});
+        output:{title:'PR classification dispatch needs reconciliation',summary:check.output.summary}});
       throw Error('CLASSIFICATION_RETRY_DISPATCH_UNCONFIRMED');
     }
   }

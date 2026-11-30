@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {posix} from 'node:path';
-import {init,parse} from 'es-module-lexer';
+import {init,parse} from 'es-module-lexer/minimal';
 import YAML from 'yaml';
 import {validatorPath} from './required-workflow-binding.mjs';
 
