@@ -45,6 +45,38 @@ export async function preflightWorker(github) {
   }
 }
 
+// GitHub may acknowledge a dispatch before the run and its evaluated title are visible.
+// Only read after the single POST. A private receipt must match the complete run identity.
+export async function findModelRun(github, key, receiptId, pause = delay) {
+  const expectedId = receiptId == null ? null : Number(receiptId);
+  if (expectedId !== null && (!Number.isSafeInteger(expectedId) || expectedId < 1)) {
+    throw Error('RESPONSE_UNKNOWN');
+  }
+  for (let attempt = 0; attempt < 15; attempt++) {
+    let rows;
+    try {
+      const {data} = await github.rest.actions.listWorkflowRuns({
+        ...repository, workflow_id:'model.yml', event:'workflow_dispatch', branch:'main',
+        head_sha:workerSha, per_page:100,
+      });
+      rows = data.workflow_runs;
+    } catch (error) {
+      if (![404, 500, 502, 503, 504].includes(error.status)) throw error;
+      rows = [];
+    }
+    const matches = rows.filter(row => row.display_title === 'Model '+key &&
+      row.repository?.id === 1477727154 && row.head_sha === workerSha &&
+      row.event === 'workflow_dispatch' && row.head_branch === 'main' &&
+      row.path === '.github/workflows/model.yml');
+    if (matches.length > 1 || (matches.length === 1 && expectedId !== null && matches[0].id !== expectedId)) {
+      throw Error('RESPONSE_UNKNOWN');
+    }
+    if (matches.length === 1) return matches[0].id;
+    if (attempt < 14) await pause(2500);
+  }
+  throw Error('RESPONSE_UNKNOWN');
+}
+
 export function subscriptionClient(token) {
   const github=privateClient(token);
   const preflight=()=>preflightWorker(github);
@@ -62,20 +94,17 @@ export function subscriptionClient(token) {
       }
       // A lost dispatch response is ambiguous. Never repeat this POST here.
       dispatched = true;
-      const {data:receipt} = await github.request('POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches',{
-        ...repository,workflow_id:'model.yml',ref:'main',headers:{'x-github-api-version':apiVersion.version},
-        inputs:{key,purpose,digest,chunks:JSON.stringify(chunks),worker_sha:workerSha}});
-      let id = receipt?.workflow_run_id;
-      if(!id){
-        for(let attempt=0;attempt<12&&!id;attempt++){
-          const {data}=await github.rest.actions.listWorkflowRuns({...repository,workflow_id:'model.yml',event:'workflow_dispatch',branch:'main',head_sha:workerSha,per_page:100});
-          const matches=data.workflow_runs.filter(row=>row.display_title==='Model '+key && row.head_sha===workerSha);
-          if(matches.length>1)throw Error('RESPONSE_UNKNOWN');
-          id=matches[0]?.id;
-          if(!id)await delay(2500);
-        }
+      let receiptId;
+      try {
+        const {data} = await github.request('POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches',{
+          ...repository,workflow_id:'model.yml',ref:'main',headers:{'x-github-api-version':apiVersion.version},
+          inputs:{key,purpose,digest,chunks:JSON.stringify(chunks),worker_sha:workerSha}});
+        receiptId = data?.workflow_run_id;
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500 && error.status !== 408) throw error;
+        // A transport or server error can arrive after GitHub accepted the request.
       }
-      if (!Number.isSafeInteger(id) || id < 1) throw Error('RESPONSE_UNKNOWN');
+      const id = await findModelRun(github, key, receiptId);
       const deadline = Date.now()+45*60_000;
       for (;;) {
         const {data} = await github.rest.actions.getWorkflowRun({...repository,run_id:id});

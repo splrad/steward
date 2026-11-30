@@ -110,3 +110,25 @@ it('classifies inaccessible private requests before generation and keeps revisio
   const rest={repos:{get:async()=>({data:repository})},git:{getRef:async()=>({data:{object:{type:'commit',sha:'a'.repeat(40)}}})}};
   await expect(preflightWorker({rest})).rejects.toThrow('MODEL_WORKER_REVISION');
 });
+
+it('waits for a unique attributable model run after dispatch',async()=>{
+  const {findModelRun}=await import(new URL('../../../scripts/subscription-model.mjs',import.meta.url).href);
+  const key='sample';
+  const row={id:46438847540,display_title:'Model '+key,head_branch:'main',event:'workflow_dispatch',
+    repository:{id:1477727154},head_sha:'ae0d066428a14ae956cac7080ed30f8dbb126541',path:'.github/workflows/model.yml'};
+  const client=(read:()=>Promise<unknown>)=>({rest:{actions:{listWorkflowRuns:read}}});
+  const result=(...rows:unknown[])=>({data:{workflow_runs:rows}});
+  const responses=[result({...row,display_title:'Steward subscription model'}),result({...row,path:'other'}),result(row)];
+  let retries=0;
+  const delayed=client(async()=>{
+    if(retries++===0)throw Object.assign(Error(),{status:404});
+    return responses.shift();
+  });
+  expect(await findModelRun(delayed,key,String(row.id),async()=>{})).toBe(row.id);
+  expect(retries).toBe(4);
+  const read=(...rows:unknown[])=>client(async()=>result(...rows));
+  expect(await findModelRun(read(row),key,undefined)).toBe(row.id);
+  await expect(findModelRun(read(row),key,row.id+1)).rejects.toThrow('RESPONSE_UNKNOWN');
+  await expect(findModelRun(read(row,row),key,row.id)).rejects.toThrow('RESPONSE_UNKNOWN');
+  await expect(findModelRun(read({...row,head_sha:'wrong'}),key,row.id,async()=>{})).rejects.toThrow('RESPONSE_UNKNOWN');
+});
