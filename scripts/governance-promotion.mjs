@@ -408,6 +408,14 @@ export async function refreshControllerPull(io, consumer, version, guard) {
   check(pinned, 'CONTROLLER_REFRESH_VERSION');
   if (pinned > promoted || (pinned === promoted && pins[0][1] === version.sha)) return 'NO_REFRESH';
   await guard();
+  const labelPath = controllerConsumer + '/labels/rebase';
+  if (!await get(io, labelPath, true)) {
+    const created = await io.request('POST', controllerConsumer + '/labels', {
+      name:'rebase', color:'ededed', description:'Request a Renovate branch refresh',
+    });
+    check([201,422].includes(created.status) && (await get(io,labelPath)).name === 'rebase', 'CONTROLLER_REFRESH_LABEL');
+  }
+  await guard();
   const latest = await get(io, path);
   if (!original(latest) || latest.head.sha !== pull.head.sha) return 'PRESERVED';
   if (latest.labels.some(label => label.name === 'rebase')) return 'REQUEST_PENDING';

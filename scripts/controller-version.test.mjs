@@ -187,10 +187,15 @@ test('promotion requests one Renovate refresh on an older, untouched controller 
   let commitAuthor = 29139614;
   let queue = false;
   let writes = 0;
+  let labelExists = false;
   const io = {
     async graphql() {return {node:{headRefOid:head.sha, isInMergeQueue:queue, autoMergeRequest:null}};},
     async request(method,path,body) {
       const ok = value => ({status:200,value});
+      if (path.endsWith('/labels/rebase')) return labelExists ? ok({name:'rebase'}) : {status:404};
+      if (path === '/repos/splrad/LayerScape/labels') {
+        assert.equal(method,'POST'); assert.equal(body.name,'rebase'); labelExists=true; return {status:201};
+      }
       if (path.includes('/pulls?')) return ok([pull]);
       if (path.includes('/contents/')) return ok({type:'file', encoding:'base64',
         content:Buffer.from('  STEWARD_CONTROLLER_SHA: ' + sha(20) + ' # controller-v20\n').toString('base64')});
