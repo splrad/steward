@@ -83,6 +83,7 @@ test('settings runtime stages exact tool blobs for version, lock and filter chan
   await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[2].env={MISE_LOCKED:'false'};}),/ENV_MISE_LOCKED/);
   const bump = await prepare([syncWorkflow],head=>{head.jobs.sync.steps[0].with.version='2026.11.16';});
   assert.equal(bump.result.mise,'2026.11.16');
+  assert.ok((await readFile(bump.env.GITHUB_ENV,'utf8')).split('\n').includes('MISE_TRUSTED_CONFIG_PATHS='+join(bump.root,'project')));
   const filtered = await prepare([syncWorkflow],head=>{head.jobs.sync.env={MISE_ENABLE_TOOLS:'node,npm'};});
   assert.match(await readFile(filtered.env.GITHUB_ENV,'utf8'),/^MISE_ENABLE_TOOLS=node,npm$/m);
   const consumer = await prepare([syncWorkflow],head=>{head.jobs.sync.steps[2].env={MISE_DISABLE_TOOLS:'npm:npm'};});
@@ -138,6 +139,9 @@ test('sync consumers use a declared directory and the path prepared by the revie
   doc.jobs.sync.steps.splice(2,0,{uses:'actions/setup-node@'+SHA});
   assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/UNMODELED_ACTION/);
   doc.jobs.sync.steps.splice(2,1);
+  doc.jobs.sync.steps.push({uses:'some/sync-action@'+SHA});
+  assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/UNMODELED_ACTION/);
+  doc.jobs.sync.steps.pop();
   doc.jobs.sync.steps[0].env.MISE_DISABLE_TOOLS='npm:npm';
   const profile=syncMiseProfile(workflowBytes(doc));
   assert.equal(profile.filters.MISE_DISABLE_TOOLS,'npm:npm');

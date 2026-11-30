@@ -93,8 +93,9 @@ export function syncMiseProfile(bytes) {
   const installedAt = job.steps.indexOf(step);
   const lastNpm = job.steps.findLastIndex(callsNpm);
   const beforeNpm = job.steps.slice(0,lastNpm+1);
-  assert(beforeNpm.every((candidate,index) => !candidate.uses || candidate === step ||
-    (index < installedAt && /^actions\/checkout@[a-f0-9]{40}$/.test(candidate.uses))), 'MISE_RUNTIME_UNMODELED_ACTION');
+  assert(job.steps.every((candidate,index) => !candidate.uses || candidate === step ||
+    (index < installedAt && /^actions\/checkout@[a-f0-9]{40}$/.test(candidate.uses)) ||
+    (index > lastNpm && /^actions\/upload-artifact@[a-f0-9]{40}$/.test(candidate.uses))), 'MISE_RUNTIME_UNMODELED_ACTION');
   const runBeforeNpm = beforeNpm.map(candidate => candidate.run).filter(run => typeof run === 'string');
   assert(!runBeforeNpm.some(run => /\bGITHUB_(?:PATH|ENV)\b|\b(?:PATH|Path)\s*(?:\+?=|<<)|\b(?:export|unset)\s+(?:PATH|Path)\b/.test(run)),
     'MISE_RUNTIME_PATH_OVERRIDE');
@@ -165,7 +166,7 @@ export async function prepareSettingsMise({changes, workflow, baseWorkflow, read
   // An absent enable-list and an explicitly empty list have different meanings to mise.
   const isolation = {
     MISE_DATA_DIR:join(root,'data'), MISE_CACHE_DIR:join(root,'cache'), MISE_STATE_DIR:join(root,'state'),
-    MISE_CONFIG_DIR:join(root,'config'), ...profile.filters,
+    MISE_CONFIG_DIR:join(root,'config'), MISE_TRUSTED_CONFIG_PATHS:project, ...profile.filters,
   };
   await appendFile(env.GITHUB_ENV, Object.entries(isolation).map(([key,value]) => key+'='+value+'\n').join(''));
   const options = {...profile, workingDirectory:join(project,profile.directory)};
@@ -199,7 +200,7 @@ export async function verifySettingsNpm(root, evidence) {
       // The install step's env expires in the sync workflow. Use each consumer's effective env here.
       const env = {HOME:join(root,'home'),PATH:process.env.PATH,MISE_DATA_DIR:data,
         MISE_STATE_DIR:join(root,'state'),MISE_CACHE_DIR:join(root,'cache'),MISE_CONFIG_DIR:join(root,'config'),
-        MISE_SAFE:'1',MISE_LOCKED:'1',MISE_NODE_COMPILE:'false',...consumer.filters};
+        MISE_TRUSTED_CONFIG_PATHS:join(root,'project'),MISE_SAFE:'1',MISE_LOCKED:'1',MISE_NODE_COMPILE:'false',...consumer.filters};
       const run = (command,args) => execFileSync(command,args,{cwd,env,encoding:'utf8',timeout:30000}).trim();
       assert(run('mise',['--version']).split(/\s+/)[0] === profile.version, 'MISE_RUNTIME_BINARY_VERSION');
       const actual = run('npm',['--version']);
