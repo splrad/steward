@@ -9,13 +9,24 @@ import {assert} from './private-dependency-policy.mjs';
 
 const filterKeys = ['MISE_ENABLE_TOOLS', 'MISE_DISABLE_TOOLS'];
 const miseAction = /^jdx\/mise-action@[a-f0-9]{40}$/;
-const callsNpm = step => typeof step.run === 'string' && /(?:^|[\s;&|])npm\s/.test(step.run);
+const callsNpm = step => typeof step.run === 'string' &&
+  /(?:^|[\s;&|()<>\x60])(['"]?)npm\1(?=$|[\s;&|()<>\x60])/.test(step.run);
 const when = step => String(step.if ?? 'success()').trim().replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/,'$1');
+
+function requiresSuccessfulInstall(installer, consumer) {
+  const installed = when(installer), used = when(consumer);
+  // Actions implicitly requires success unless the condition mentions a status function.
+  const explicitlyRequiresSuccess = used === 'success()' || (/^success\(\)\s*&&/i.test(used) && !used.includes('||'));
+  if (!explicitlyRequiresSuccess && /\b(?:always|failure|cancelled|success)\s*\(/i.test(used)) return false;
+  if (['true','success()','always()'].includes(installed)) return true;
+  return installed === used && !/\b(?:steps|env|job)\s*(?:\.|\[)/i.test(used);
+}
 
 function filters(env) {
   const result = {};
   const fixed = {MISE_SAFE:['1','true'], MISE_NODE_COMPILE:['0','false'], MISE_LOCKED:['1','true']};
   for (const [key,value] of Object.entries(env)) {
+    assert(key.toUpperCase() !== 'PATH', 'MISE_RUNTIME_PATH_OVERRIDE');
     if (!key.startsWith('MISE_') || filterKeys.includes(key)) continue;
     assert(Object.hasOwn(fixed,key), 'MISE_RUNTIME_UNSUPPORTED_ENV_'+key);
     assert(fixed[key].includes(String(value)), 'MISE_RUNTIME_ENV_'+key);
@@ -71,9 +82,13 @@ export function syncMiseProfile(bytes) {
   assert(setups.length === 1, 'MISE_RUNTIME_REQUIRED');
   const [{job, step}] = setups;
   assert(!Object.values(doc.jobs).some(other => other !== job && other.steps?.some(callsNpm)), 'MISE_RUNTIME_NPM_WITHOUT_INSTALL');
+  assert(String(step['continue-on-error'] ?? false) === 'false', 'MISE_RUNTIME_INSTALL_FAILURE_IGNORED');
+  const lastNpm = job.steps.findLastIndex(callsNpm);
+  const runBeforeNpm = job.steps.slice(0,lastNpm+1).map(candidate => candidate.run).filter(run => typeof run === 'string');
+  assert(!runBeforeNpm.some(run => /\bGITHUB_PATH\b|\b(?:PATH|Path)\s*(?:\+?=|<<)|\b(?:export|unset)\s+(?:PATH|Path)\b/.test(run)),
+    'MISE_RUNTIME_PATH_OVERRIDE');
   // Shell writes can persist into later steps through GITHUB_ENV. Keep the filter visible to both runs.
-  assert(!job.steps.some(candidate => typeof candidate.run === 'string' &&
-    /\bMISE_[A-Z0-9_]+\s*(?:\+?=|<<)|\b(?:export|unset)\s+MISE_[A-Z0-9_]+\b/.test(candidate.run)),
+  assert(!runBeforeNpm.some(run => /\bMISE_[A-Z0-9_]+\s*(?:\+?=|<<)|\b(?:export|unset)\s+MISE_[A-Z0-9_]+\b/.test(run)),
     'MISE_RUNTIME_FILTER: declare tool filters and mise configuration in workflow, job or step env');
   const jobEnv = {...doc.env, ...job.env};
   const inputs = step.with ?? {};
@@ -93,8 +108,7 @@ export function syncMiseProfile(bytes) {
   for (const [index,consumer] of job.steps.entries()) {
     if (!callsNpm(consumer)) continue;
     assert(index > installedAt, 'MISE_RUNTIME_NPM_BEFORE_INSTALL');
-    assert(['true','success()','always()'].includes(when(step)) || when(step) === when(consumer),
-      'MISE_RUNTIME_CONDITIONAL_INSTALL');
+    assert(requiresSuccessfulInstall(step,consumer), 'MISE_RUNTIME_CONDITIONAL_INSTALL');
     const consumerDirectory = directory(consumer['working-directory'] ??
       job.defaults?.run?.['working-directory'] ?? doc.defaults?.run?.['working-directory']);
     const use = {directory:consumerDirectory, filters:filters({...jobEnv, ...consumer.env})};

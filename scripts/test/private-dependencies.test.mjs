@@ -104,6 +104,25 @@ test('the actual CLI must belong to the freshly installed npm even when another 
   assert.throws(()=>assertNpmSelection(data,undefined,bundled,'12.2.3','12.2.3'),/own installation/);
 });
 
+test('npm with shell separators or no arguments still requires a successful installation',()=>{
+  for (const run of ['npm','(npm)','npm&&echo ok',"'npm'","npm;","npm|cat"]) {
+    const doc=syncFixture(); doc.jobs.sync.steps.unshift({run});
+    assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/NPM_BEFORE_INSTALL/,run);
+  }
+  const doc=syncFixture();
+  doc.jobs.sync.steps[2].if='${{ always() }}';
+  assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/CONDITIONAL_INSTALL/);
+  delete doc.jobs.sync.steps[2].if;
+  doc.jobs.sync.steps[2].env={Path:'/opt/other/bin'};
+  assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/PATH_OVERRIDE/);
+  delete doc.jobs.sync.steps[2].env;
+  doc.env={PATH:'/opt/node/bin'};
+  assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/PATH_OVERRIDE/);
+  delete doc.env;
+  doc.jobs.sync.steps.splice(1,0,{run:'echo /opt/node/bin >> "$GITHUB_PATH"'});
+  assert.throws(()=>syncMiseProfile(workflowBytes(doc)),/PATH_OVERRIDE/);
+});
+
 const reusableUse='splrad/steward/.github/workflows/product-release.yml@'+SHA;
 const reusablePath='.github/workflows/product-release.yml',actionLockPath='.github/workflows/actions.lock';
 function reusableFiles(){return new Map([
