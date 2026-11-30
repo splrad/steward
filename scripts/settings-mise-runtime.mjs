@@ -9,9 +9,17 @@ import {assert} from './private-dependency-policy.mjs';
 
 const filterKeys = ['MISE_ENABLE_TOOLS', 'MISE_DISABLE_TOOLS'];
 const miseAction = /^jdx\/mise-action@[a-f0-9]{40}$/;
+const callsNpm = step => typeof step.run === 'string' && /(?:^|[\s;&|])npm\s/.test(step.run);
+const when = step => String(step.if ?? 'success()').trim().replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/,'$1');
 
 function filters(env) {
   const result = {};
+  const fixed = {MISE_SAFE:['1','true'], MISE_NODE_COMPILE:['0','false'], MISE_LOCKED:['1','true']};
+  for (const [key,value] of Object.entries(env)) {
+    if (!key.startsWith('MISE_') || filterKeys.includes(key)) continue;
+    assert(Object.hasOwn(fixed,key), 'MISE_RUNTIME_UNSUPPORTED_ENV_'+key);
+    assert(fixed[key].includes(String(value)), 'MISE_RUNTIME_ENV_'+key);
+  }
   for (const key of filterKeys) {
     if (!Object.hasOwn(env, key)) continue;
     const value = env[key];
@@ -62,24 +70,31 @@ export function syncMiseProfile(bytes) {
     (job.steps ?? []).filter(step => miseAction.test(step.uses ?? '')).map(step => ({job, step})));
   assert(setups.length === 1, 'MISE_RUNTIME_REQUIRED');
   const [{job, step}] = setups;
+  assert(!Object.values(doc.jobs).some(other => other !== job && other.steps?.some(callsNpm)), 'MISE_RUNTIME_NPM_WITHOUT_INSTALL');
   // Shell writes can persist into later steps through GITHUB_ENV. Keep the filter visible to both runs.
   assert(!job.steps.some(candidate => typeof candidate.run === 'string' &&
-    /\bMISE_(?:ENABLE|DISABLE)_TOOLS\b/.test(candidate.run)), 'MISE_RUNTIME_FILTER: declare tool filters in workflow, job or step env');
+    /\bMISE_[A-Z0-9_]+\s*(?:\+?=|<<)|\b(?:export|unset)\s+MISE_[A-Z0-9_]+\b/.test(candidate.run)),
+    'MISE_RUNTIME_FILTER: declare tool filters and mise configuration in workflow, job or step env');
   const jobEnv = {...doc.env, ...job.env};
   const inputs = step.with ?? {};
   const installEnv = {...jobEnv, ...step.env};
   assert(['1','true'].includes(String(installEnv.MISE_SAFE)) && String(installEnv.MISE_NODE_COMPILE) === 'false',
     'MISE_RUNTIME_SAFE_INSTALL');
-  assert(!inputs.mise_toml && !inputs.tool_versions && !inputs.plugins && !inputs.mise_env
-    && actionBoolean(inputs,'bootstrap',false) === 'false', 'MISE_RUNTIME_ALTERNATE_CONFIGURATION');
+  assert(!inputs.mise_toml && !inputs.tool_versions && !inputs.plugins && !inputs.mise_env && !inputs.mise_dir
+    && ['bootstrap','experimental'].every(key => actionBoolean(inputs,key,false) === 'false'), 'MISE_RUNTIME_ALTERNATE_CONFIGURATION');
+  assert(inputs.sha256 === undefined || /^[a-f0-9]{64}$/.test(inputs.sha256), 'MISE_RUNTIME_BINARY_CHECKSUM');
   assert(typeof inputs.version === 'string' && /^\d+\.\d+\.\d+$/.test(inputs.version), 'MISE_RUNTIME_VERSION');
   const args = String(inputs.install_args ?? '').trim().split(/\s+/).filter(Boolean);
   assert(args.every(arg => ['--locked','node','npm','npm:npm'].includes(arg)), 'MISE_RUNTIME_INSTALL_ARGS');
   // mise-action adds --locked when it finds the project lockfile.
   if (!args.includes('--locked')) args.unshift('--locked');
   const consumers = [];
-  for (const consumer of job.steps.slice(job.steps.indexOf(step) + 1)) {
-    if (typeof consumer.run !== 'string' || !/(?:^|[\s;&|])npm\s/.test(consumer.run)) continue;
+  const installedAt = job.steps.indexOf(step);
+  for (const [index,consumer] of job.steps.entries()) {
+    if (!callsNpm(consumer)) continue;
+    assert(index > installedAt, 'MISE_RUNTIME_NPM_BEFORE_INSTALL');
+    assert(['true','success()','always()'].includes(when(step)) || when(step) === when(consumer),
+      'MISE_RUNTIME_CONDITIONAL_INSTALL');
     const consumerDirectory = directory(consumer['working-directory'] ??
       job.defaults?.run?.['working-directory'] ?? doc.defaults?.run?.['working-directory']);
     const use = {directory:consumerDirectory, filters:filters({...jobEnv, ...consumer.env})};
@@ -90,6 +105,7 @@ export function syncMiseProfile(bytes) {
     action:step.uses, version:inputs.version, args:args.join(' '),
     directory:directory(inputs.working_directory ?? inputs.install_dir), install:actionBoolean(inputs,'install',true),
     env:actionBoolean(inputs,'env',true), shims:actionBoolean(inputs,'add_shims_to_path',true),
+    reshim:actionBoolean(inputs,'reshim',false), checksum:inputs.sha256 ?? '',
     exportPath:actionBoolean(inputs,'export_path',true), filters:filters(installEnv), consumers,
   };
 }

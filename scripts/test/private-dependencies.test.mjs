@@ -70,6 +70,17 @@ test('settings runtime stages exact tool blobs for version, lock and filter chan
   }
   assert.equal((await prepare(['README.md'])).result,undefined);
   assert.equal((await prepare([syncWorkflow],head=>{head.name='New display name';})).result,undefined);
+  const earlyNpm = head => {
+    const steps = head.jobs.sync.steps;
+    steps.unshift(steps.splice(1,1)[0]);
+  };
+  await assert.rejects(prepare([syncWorkflow],earlyNpm),/NPM_BEFORE_INSTALL/);
+  await assert.rejects(prepare(['mise.lock'],earlyNpm),/NPM_BEFORE_INSTALL/);
+  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[0].if='${{ inputs.install }}';}),/CONDITIONAL_INSTALL/);
+  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.extra={steps:[{run:'npm ci'}]};}),/NPM_WITHOUT_INSTALL/);
+  await assert.rejects(prepare([syncWorkflow],head=>{head.env={MISE_CONFIG_FILE:'alternate.toml'};}),/UNSUPPORTED_ENV_MISE_CONFIG_FILE/);
+  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[2].env={MISE_ENV:'staging'};}),/UNSUPPORTED_ENV_MISE_ENV/);
+  await assert.rejects(prepare([syncWorkflow],head=>{head.jobs.sync.steps[2].env={MISE_LOCKED:'false'};}),/ENV_MISE_LOCKED/);
   const bump = await prepare([syncWorkflow],head=>{head.jobs.sync.steps[0].with.version='2026.11.16';});
   assert.equal(bump.result.mise,'2026.11.16');
   const filtered = await prepare([syncWorkflow],head=>{head.jobs.sync.env={MISE_ENABLE_TOOLS:'node,npm'};});
