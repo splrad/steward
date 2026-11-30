@@ -129,8 +129,11 @@ export function checkModelManifest(manifest,lock){
     root.version===manifest.version && !manifest.workspaces && !manifest.bundleDependencies && !manifest.bundledDependencies,'MODEL_MANIFEST');
   for(const field of ['dependencies','devDependencies','optionalDependencies','peerDependencies']){
     const declared=manifest[field]??{}, locked=root[field]??{};
-    assert(Object.keys(declared).length===Object.keys(locked).length && Object.entries(declared).every(([name,spec])=>
-      typeof spec==='string' && locked[name]===spec && lock.packages['node_modules/'+name]),'MODEL_NPM_DECLARATION');
+    assert(Object.keys(declared).length===Object.keys(locked).length && Object.entries(declared).every(([name,spec])=>{
+      const entry=lock.packages['node_modules/'+name];
+      return typeof spec==='string' && !spec.startsWith('npm:') && locked[name]===spec &&
+        entry && (entry.name===undefined || entry.name===name);
+    }),'MODEL_NPM_DECLARATION');
   }
 }
 export async function main(env=process.env,resolveController=validationController){
@@ -152,6 +155,7 @@ export async function main(env=process.env,resolveController=validationControlle
       nodeVulnerabilities:JSON.parse((await publicBytes('https://raw.githubusercontent.com/nodejs/security-wg/main/vuln/core/index.json')).toString()),miseAdvisories:[]};
     for(let page=1;page<=10;page++){const rows=await github(`/repos/jdx/mise/security-advisories?per_page=100&page=${page}`,env.GH_TOKEN);supplier.miseAdvisories.push(...rows);if(rows.length<100)break;assert(page<10,'MISE_ADVISORY_PAGINATION');}
     await writeFile(join(out,'supplier-data.json'),JSON.stringify(supplier));
+    let baseWorkflow;
     for(const side of ['base','head']){
       const sha=value.input[side],entries=tree(workspace,sha);(modelWorker?assertModelJobsScope:lifecycle?assertLifecycleScope:governanceOnly?assertGovernanceOnlyScope:assertInputScope)(entries.map(e=>e.path));const snapshot={sha,upstream:null,actions:[],coverage:[]};report.snapshots[side]=snapshot;
       const managedPaths=managedOnly?['AGENTS.md','CONTRIBUTING.md','.github/labeler.yml','.github/release-template.md.mustache','.github/workflows/pr-labeler.yml','.github/workflows/pr-title.yml']:['.github/labeler.yml','.github/workflows/pr-labeler.yml'];
@@ -183,6 +187,7 @@ export async function main(env=process.env,resolveController=validationControlle
       }});
       const input=join(temporary,side),output=join(out,side);await mkdir(input,{recursive:true});await mkdir(output,{recursive:true});
       const workflow=item?blob(workspace,entries,item.workflow,true):null;
+      if(side==='base')baseWorkflow=workflow;
       let hasNpmInput=false;
       if(modelWorker){
         const manifest=blob(workspace,entries,'package.json',true);
@@ -194,11 +199,14 @@ export async function main(env=process.env,resolveController=validationControlle
           await writeFile(join(input,'package-lock.json'),lock);
           snapshot.npmLockSha256=hash(lock);
           hasNpmInput=true;
-        }else assert(side==='base' && !entries.some(e=>e.path==='model.mjs'),'MODEL_NPM_MISSING');
+        }else{
+          // A repository can adopt the shared governance files before introducing the npm application.
+          assertGovernanceOnlyScope(entries.map(entry=>entry.path));
+        }
       }
       if(!workflow&&!hasNpmInput){
         // An empty seed has no upstream dependency. Never substitute head for missing base.
-        assert(managedOnly||side==='base','HEAD_RUNTIME_MISSING');
+        assert(managedOnly||modelWorker||side==='base','HEAD_RUNTIME_MISSING');
         assert(!entries.some(e=>['safe-settings/upstream-lock-exception.json','safe-settings/upstream-package-lock.patch'].includes(e.path)),'LOCK_EXCEPTION_WITHOUT_RUNTIME');
         await writeFile(join(output,'osv.json'),JSON.stringify({results:[]}));
       }else if(workflow){
@@ -266,7 +274,9 @@ export async function main(env=process.env,resolveController=validationControlle
       snapshot.actionsFindings=actionFindings(findings,documents);
       await writeFile(join(output,'zizmor.json'),result.stdout);
       if(entries.some(e=>e.path==='mise.toml'||e.path==='mise.lock')){
-        snapshot.tools=await scanTools({workspace,entries,blob,input,output,documents:workflowDocuments,requiredWorkflow:item.workflow,env,run,docker,image:policy.osvImage,github,supplier});
+        const settingsPull=!managedOnly&&side==='head'&&env.GITHUB_EVENT_NAME==='pull_request'
+          ? {changes:value.input.changedPaths,baseWorkflow,root:join(temporary,'settings-runtime'),contract:item} : undefined;
+        snapshot.tools=await scanTools({workspace,entries,blob,input,output,documents:workflowDocuments,requiredWorkflow:item.workflow,env,run,docker,image:policy.osvImage,github,supplier,settingsPull});
       }else{
         assert(modelWorker||managedOnly||(side==='base'&&!workflow),'HEAD_TOOL_INPUT_MISSING');snapshot.tools={};
         if(lifecycle){

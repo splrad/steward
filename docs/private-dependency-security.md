@@ -1,12 +1,20 @@
 # 私有管理员仓依赖检查
 
-管理员模式绑定中央配置中的管理员仓 ID、名称及 private 状态。已注册的治理仓和下述单个生命周期样本使用各自的有限合同；其余仓仍走原生 Dependency Review。管理员仓每次 PR/main push 执行检查，避免仅改 `.mise/locks/` 或新增未知输入绕过路径筛选；报告记录准确 base/head 和中央来源。
+管理员模式绑定中央配置中的管理员仓 ID、名称及 private 状态。已注册的治理仓、生命周期样本和模型作业仓按各自的依赖来源检查。其余仓使用原生 Dependency Review。私有仓使用该接口需要启用相应的 GitHub 安全功能；采用中央扫描时，应先核实仓库身份、清点实际依赖输入，并用该仓的 PR 验证覆盖范围。[GitHub Dependency Review](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review)
+
+模型作业仓从治理模板起步时，两侧 Git 快照仍逐一检查 Actions 锁、引用的受信工作流和公告。引入应用后，每侧的 `package.json` 和 `package-lock.json` 必须成对存在。中央用 OSV 对账 npm 包清单，并比较 base 与 head 的新增高危和严重漏洞。含应用文件的快照缺少 npm 输入、包身份与声明不符或出现未覆盖的依赖文件时，检查失败。
+
+管理员仓每次 PR/main push 执行检查，避免仅改 `.mise/locks/` 或新增未知输入绕过路径筛选；报告记录准确 base/head 和中央来源。
 
 检查只读取候选 Git blob。已有离线工作流检查和原生 `gh actions-lock --verify` 保留；独立在线 zizmor 必须有只读 token。锁定 Action 的仓 ID、tag/commit 对应和完整 SHA 均核验；仅在已验 ref 是该 commit 唯一最长 tag 时使用当前 zizmor 的原生公告匹配，歧义或无映射阻断。锁内所有 Action 另组成只供分析的输入，报告按仓库/SHA/GHSA 比较新增风险。可重用工作流或未识别路径需补充覆盖后采用。
 
 OSV Scanner/Reporter 来自官方按 digest 固定的容器，分别完成实际 npm 清单与原生差异计算。扫描阶段没有治理 App 秘密、不会执行候选安装或回调脚本，不使用 SARIF 上传。准确 upstream checkout SHA 的 package-lock 原字节与摘要、调用 workflow 摘要进入证据。安装入口的行为仍由既有受保护 PR 审查承担；不建立 shell 命令解释器，也不声称依赖扫描能证明任意 shell 安全。
 
 Node 使用官方发行清单/校验和及 security-wg 公告；mise 使用供应商仓公开公告，汇总所有已接受工作流的明确运行时版本；管理员安装入口必须保留有效的 mise-action。版本范围交给 npm semver，不维护漏洞库。仅支持现有 Node/npm 工具声明；未知工具或配置输入失败。npm 官方归档先对账 registry 与 aube integrity，然后由现有 Syft 静态提取包清单；遍历归档内全部 package.json：有包身份的 manifest、Syft 和 OSV 的唯一 name/version 集合必须相同；仅含 type/sideEffects 的模块作用域元数据须归属已识别包并单独记录，其他无身份 manifest 阻断。该范围不等同于穷尽 Node/mise 编译二进制内部所有组件。
+
+管理员仓的 PR 改动 mise 版本、工具声明、工具锁或正式同步工作流的工具筛选时，`Dependency review` 会在空目录中用候选配置安装工具。在正式同步调用 npm 的各个工作目录和筛选条件下，检查会实际运行 npm，核对版本及 CLI 文件的真实路径。只有版本与锁文件一致、CLI 属于本次独立安装的 npm 才能通过。同步步骤使用直接的 npm 命令，工作目录写在 `working-directory`，工具筛选写在对应层级的 `env`。若改用自定义 Action 设置运行环境或在脚本里切换目录，需同步补充该执行方式的验证。安装失败见该步骤的日志，执行结果保存在 `private-dependency-evidence` 的 `settings-mise-runtime.json`。
+
+工具配置的根目录须检出正式同步工作流自身的提交。首次调用 npm 之前用于校验事件、应用上游依赖补丁的 shell 步骤，其脚本摘要、执行阶段和工作目录记录在管理员仓的 `runtimePreparations` 中。新增或调整准备步骤时，应核实它对工具选择的影响，再更新这份记录。
 
 新增 high/critical（包含 runtime/development/unknown）阻断。官方 Reporter 的公告次数预筛会忽略部分包版本变化，因此保留其报告，并对官方扫描事实按来源、包名、版本、公告 ID 和严重级别追加核对；不重写漏洞匹配。Actions/工具比较也保留严重级别变化。首次引入的上游依赖没有 base 时按新增处理；相同公告在新包版本上出现不能被旧公告 ID 消掉。许可证变化和未知仅报告，不创建许可白名单。缺 token、默认离线、未知严重级别、无包、来源不符、解析/网络错误、超时、不完整清单均失败。
 
