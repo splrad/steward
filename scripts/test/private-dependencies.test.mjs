@@ -5,8 +5,8 @@ import {effectiveLock} from '../private-lock-exception.mjs';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {dependencyMode,loadPolicy,inventory,checkInventory,highFindings,requireOnline,actionFindings,newActions,newPackageFindings,newTools,assertInputScope,assertGovernanceOnlyScope,assertCopierInputs,copierTitleBytes,licenseFacts} from '../private-dependency-policy.mjs';
-import {upstreamReference,run,assertVerifiedActionTag,main,docker} from '../validation-private-dependencies.mjs';
+import {dependencyMode,loadPolicy,inventory,checkInventory,highFindings,requireOnline,actionFindings,newActions,newPackageFindings,newTools,assertInputScope,assertModelJobsScope,assertGovernanceOnlyScope,assertCopierInputs,copierTitleBytes,licenseFacts} from '../private-dependency-policy.mjs';
+import {upstreamReference,run,checkModelManifest,assertVerifiedActionTag,main,docker} from '../validation-private-dependencies.mjs';
 import {nodeFindings,miseFindings,miseVersions,archiveInventory,privateNodeTools} from '../private-tool-security.mjs';
 import {npmToolLock} from '../npm-tool-lock.mjs';
 import {readFile,writeFile,mkdtemp,rm} from 'node:fs/promises';
@@ -446,4 +446,26 @@ test('private governance registration binds native identity and rejects product 
  assert.throws(()=>assertInputScope(['docs/SECURITY.md']),/INPUT_UNCOVERED/);
  assertGovernanceOnlyScope(['README.md','SECURITY.md','.copier-answers.yml','.github/workflows/pr-labeler.yml']);
  for(const path of ['.github/SECURITY.md','safe-settings/settings.yml','mise.lock','package-lock.json','package.json','src/index.js','.github/workflows/build.yml'])assert.throws(()=>assertGovernanceOnlyScope([path]),/GOVERNANCE_INPUT_UNCOVERED/);
+});
+
+test('select the model worker scanner only for the installed private repository',()=>{
+  const repository={id:1477727154,full_name:'splrad/steward-model-jobs',private:true,owner:{id:302208797}};
+  const policy={administrators:[]};
+  assert.equal(dependencyMode({repository},policy),'private-model-jobs');
+  for(const change of [{private:false},{full_name:'splrad/other'},{owner:{id:1}}]){
+    assert.throws(()=>dependencyMode({repository:{...repository,...change}},policy),/MODEL_REPOSITORY_IDENTITY/);
+  }
+  assert.equal(dependencyMode({repository:{...repository,id:1}},policy),'native');
+  assertModelJobsScope(['README.md','package.json','package-lock.json','.github/workflows/model.yml','session.test.mjs']);
+  for(const path of ['requirements.txt','nested/package.json','other/package-lock.json','.github/workflows/unknown.yml']){
+    assert.throws(()=>assertModelJobsScope([path]),/UNCOVERED/);
+  }
+});
+test('model scanner requires matching declarations and installed lock entries',()=>{
+  const pkg={name:'@splrad/steward-model-jobs',private:true,version:'1',dependencies:{sample:'1.0.0'}};
+  const lock={packages:{'':{...pkg},'node_modules/sample':{version:'1.0.0'}}};
+  checkModelManifest(pkg,lock);
+  assert.throws(()=>checkModelManifest({...pkg,dependencies:{sample:'2.0.0'}},lock),/MODEL_NPM_DECLARATION/);
+  assert.throws(()=>checkModelManifest({...pkg,workspaces:['other']},lock),/MODEL_MANIFEST/);
+  assert.throws(()=>checkModelManifest(pkg,{packages:{'':pkg}}),/MODEL_NPM_DECLARATION/);
 });

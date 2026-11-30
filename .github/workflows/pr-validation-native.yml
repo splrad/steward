@@ -229,7 +229,7 @@ jobs:
           DEPENDENCY_MODE: ${{ needs.scope.outputs.dependency-mode }}
         run: |
           case "$DEPENDENCY_MODE" in
-            native|private-administrator|private-governance|private-lifecycle) ;;
+            native|private-administrator|private-governance|private-lifecycle|private-model-jobs) ;;
             *) echo 'Missing trusted dependency mode'; exit 1 ;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
