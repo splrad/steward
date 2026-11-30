@@ -87,3 +87,13 @@ it('claims each deferred delivery before dispatch and requeues only definite ref
     }
   }
 });
+
+it('reserves the full private wait and candidate delivery time after preparation',async()=>{
+  const {jobs}=parse(await readFile('.github/workflows/release-candidate-event.yml','utf8'));
+  const steps=jobs.event.steps;
+  const index=steps.findIndex((step:any)=>step.run==='node scripts/official-candidate-event.mjs generate');
+  expect(index).toBeGreaterThan(0);
+  const preparation=steps.slice(0,index).reduce((sum:number,step:any)=>sum+step['timeout-minutes'],0);
+  expect(steps[index]['timeout-minutes']).toBeGreaterThanOrEqual(55);
+  expect(jobs.event['timeout-minutes']-preparation-steps[index]['timeout-minutes']).toBeGreaterThanOrEqual(20);
+});

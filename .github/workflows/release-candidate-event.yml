@@ -28,7 +28,8 @@ jobs:
       MISE_ENABLE_TOOLS: node,npm:npm
     if: github.actor_id == '301115370' && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.policy_sha == github.sha && github.workflow_sha == github.sha
     runs-on: ubuntu-26.04
-    timeout-minutes: 58
+    # Allow 55 minutes for preparation, 55 for the private call, and 20 for recording and delivery.
+    timeout-minutes: 130
     environment:
       name: steward-release
       deployment: false
@@ -37,10 +38,12 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 5
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        timeout-minutes: 10
         env:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
@@ -51,8 +54,10 @@ jobs:
           env: false
           persist_github_token: false
       - name: Install locked controller dependencies
+        timeout-minutes: 10
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Authorize the official candidate event
+        timeout-minutes: 7
         id: product
         env:
           STEWARD_CENTRAL_TOKEN: ${{ github.token }}
@@ -66,6 +71,7 @@ jobs:
           BOUNDED_REQUEST_KEY: ${{ inputs.request_key }}
         run: node scripts/official-candidate-event.mjs identify
       - name: Compute or restore the official candidate
+        timeout-minutes: 20
         if: steps.product.outputs.route == 'official'
         id: compute
         env:
@@ -73,6 +79,7 @@ jobs:
           STEWARD_APP_PRIVATE_KEY: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
         run: node scripts/official-candidate-event.mjs prepare
       - name: Issue private model job token
+        timeout-minutes: 3
         id: model-token
         if: steps.compute.outputs.mode == 'draft'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
@@ -85,6 +92,7 @@ jobs:
           permission-checks: write
           permission-contents: read
       - name: Draft the release notes with the subscription model
+        timeout-minutes: 55
         if: steps.compute.outputs.mode == 'draft'
         env:
           STEWARD_MODEL_TOKEN: ${{ steps.model-token.outputs.token }}
