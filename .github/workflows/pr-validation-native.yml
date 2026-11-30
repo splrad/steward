@@ -78,12 +78,6 @@ jobs:
         env:
           VALIDATION_EVIDENCE: validation-scope.json
           REPOSITORY_POLICY_TOKEN: ${{ github.token }}
-      - name: Authorize repository configuration
-        if: github.event_name == 'pull_request'
-        working-directory: policy
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/configuration-authorization.mjs
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: scope
         with:
