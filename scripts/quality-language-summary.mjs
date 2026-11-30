@@ -7,7 +7,9 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Octokit } from '@octokit/rest';
-import { nativeReleaseApp, qualityPages, decodeQualityCache, serviceQualityPullRequest, copilotQualityClient,
+import { subscriptionQualityClient } from './subscription-model.mjs';
+export { subscriptionQualityClient };
+import { nativeReleaseApp, qualityPages, decodeQualityCache, serviceQualityPullRequest,
   isolatedBuildEnvironment } from '../packages/runner/dist/index.js';
 import { readReleaseRecords, writeReleaseRecords } from './release-record.mjs';
 import { completeNativeRuleParameters } from './native-rule-parameters.mjs';
@@ -122,7 +124,7 @@ export async function main() {
       if(pr.state!=='open'||pr.head?.sha!==target.head)return {status:'SUPERSEDED'};
       const state=await openQualityStore(root,repository,token,io,config.governanceAppId);
       const budget={remaining:10,deadline:Date.now()+18*60_000};
-      const client=copilotQualityClient(process.cwd(),env.STEWARD_COPILOT_TOKEN??'');
+      const client=subscriptionQualityClient(env.STEWARD_MODEL_TOKEN);
       const {complete,pending}=await serviceQualityPullRequest({repository:target.repository,repositoryId:target.id,
         pullRequestNumber:target.pr,head:target.head,appId,configVersion:config.configVersion},
         config.sources,state.cache(target.pr),io,state.forPull(target.pr),client,budget);
