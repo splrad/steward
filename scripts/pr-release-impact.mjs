@@ -158,7 +158,7 @@ export function impactLane(key, target) {
 
 async function main(env) {
   const {sender, inputs} = JSON.parse(await readFile(env.GITHUB_EVENT_PATH,'utf8'));
-  const manual = /^steward-pr-([1-9][0-9]*)$/.exec(inputs?.delivery ?? '');
+  const manual = /^steward-pr-([1-9][0-9]*)(?:@([a-f0-9]{40}))?$/.exec(inputs?.delivery ?? '');
   const actor = manual ? 44151430 : appBot;
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || sender?.id !== actor || env.GITHUB_ACTOR_ID !== String(actor) ||
       env.GITHUB_REPOSITORY_ID !== '1296724484' || env.GITHUB_REF !== 'refs/heads/main') throw Error('IMPACT_DISPATCH');
@@ -166,7 +166,7 @@ async function main(env) {
   const retry = /^retry-([1-9][0-9]*)$/.exec(inputs.delivery);
   let target, delivery;
   if (manual || retry) {
-    const record = manual ? {repositoryId:1296724484,number:Number(manual[1])} :
+    const record = manual ? {repositoryId:1296724484,number:Number(manual[1]),head:manual[2]} :
       await readRetryTarget(env.STEWARD_MODEL_TOKEN,Number(retry[1]),inputs.group);
     if (!record) return;
     target = await freshTarget(app,record);
@@ -190,6 +190,7 @@ async function main(env) {
   try {
     const outcome = await app.forRepository(target.repositoryId, token => classifyPull(target, impactIO(target, token), input=>sdk.call('classify',input)),'release-label');
     process.stdout.write('Release impact classification: ' + outcome + '\n');
+    if (manual) process.stdout.write('Reviewed Steward PR #'+target.number+' at '+target.head+'\n');
   } catch(error) {
     if (!retry) await deferClassification(env.STEWARD_MODEL_TOKEN,{delivery,group:lane},target);
     throw error;

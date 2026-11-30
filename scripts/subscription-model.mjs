@@ -78,7 +78,7 @@ export async function findModelRun(github, key, receiptId, workerSha, pause = de
     try {
       const {data} = await github.rest.actions.listWorkflowRuns({
         ...repository, workflow_id:'model.yml', event:'workflow_dispatch', branch:'main',
-        head_sha:workerSha, per_page:100,
+        per_page:100,
       });
       rows = data.workflow_runs;
     } catch (error) {
@@ -86,13 +86,27 @@ export async function findModelRun(github, key, receiptId, workerSha, pause = de
       rows = [];
     }
     const matches = rows.filter(row => row.display_title === 'Model '+key &&
-      row.repository?.id === 1477727154 && row.head_sha === workerSha &&
+      row.repository?.id === 1477727154 &&
       row.event === 'workflow_dispatch' && row.head_branch === 'main' &&
       row.path === '.github/workflows/model.yml');
     if (matches.length > 1 || (matches.length === 1 && expectedId !== null && matches[0].id !== expectedId)) {
       throw Error('RESPONSE_UNKNOWN');
     }
-    if (matches.length === 1) return matches[0].id;
+    if (matches.length === 1) {
+      const row = matches[0];
+      if (row.head_sha === workerSha) return row.id;
+      if (row.status === 'completed') {
+        // workflow_dispatch accepts a branch or tag. Rebind only with native evidence
+        // that the private worker's SHA guard skipped every step of the original job.
+        const {data} = await github.rest.actions.listJobsForWorkflowRunAttempt({...repository,
+          run_id:row.id, attempt_number:row.run_attempt, per_page:100});
+        const [job] = data.jobs;
+        if (data.total_count === 1 && data.jobs.length === 1 && job.name === 'generate' &&
+            job.head_sha === row.head_sha && job.status === 'completed' && job.conclusion === 'skipped' &&
+            Array.isArray(job.steps) && job.steps.length === 0) throw Error('MODEL_WORKER_MOVED_BEFORE_EXECUTION');
+        throw Error('RESPONSE_UNKNOWN');
+      }
+    }
     if (attempt < 14) await pause(2500);
   }
   throw Error('RESPONSE_UNKNOWN');
@@ -101,7 +115,7 @@ export async function findModelRun(github, key, receiptId, workerSha, pause = de
 export function subscriptionClient(token) {
   const github=privateClient(token);
   const preflight=()=>preflightWorker(github);
-  async function call(purpose, input) {
+  async function callOnce(purpose, input) {
     const {workerSha} = await preflight();
     const key = randomUUID(), {digest,parts} = encodeInput(input);
     const chunks = [];
@@ -152,6 +166,7 @@ export function subscriptionClient(token) {
         return {text:report.text,model,usage:report.usage ?? null};
       } finally { await rm(dir,{recursive:true,force:true}); }
     } catch (error) {
+      if (error.message === 'MODEL_WORKER_MOVED_BEFORE_EXECUTION') { finished = true; throw error; }
       if (['WAIT_AUTH','WAIT_QUOTA','CONTENT_CONTEXT_LIMIT'].includes(error.message)) throw error;
       throw Error('RESPONSE_UNKNOWN');
     } finally {
@@ -160,6 +175,13 @@ export function subscriptionClient(token) {
         await github.rest.checks.update({...repository,check_run_id:id,
           output:{title:'Private model input',summary:'Consumed'}}).catch(()=>{});
       }
+    }
+  }
+  async function call(purpose,input) {
+    try { return await callOnce(purpose,input); }
+    catch (error) {
+      if (error.message !== 'MODEL_WORKER_MOVED_BEFORE_EXECUTION') throw error;
+      return callOnce(purpose,input);
     }
   }
   return {preflight,call};

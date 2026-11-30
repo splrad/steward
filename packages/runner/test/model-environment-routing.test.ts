@@ -141,6 +141,12 @@ it('waits for a unique attributable model run after dispatch',async()=>{
   await expect(findModelRun(read(row),key,row.id+1,row.head_sha)).rejects.toThrow('RESPONSE_UNKNOWN');
   await expect(findModelRun(read(row,row),key,row.id,row.head_sha)).rejects.toThrow('RESPONSE_UNKNOWN');
   await expect(findModelRun(read({...row,head_sha:'wrong'}),key,row.id,row.head_sha,async()=>{})).rejects.toThrow('RESPONSE_UNKNOWN');
+  const head_sha='b'.repeat(40), moved={...row,head_sha,status:'completed',run_attempt:1};
+  const job={name:'generate',head_sha,status:'completed',conclusion:'skipped',steps:[]};
+  const observed={rest:{actions:{listWorkflowRuns:async()=>result(moved),listJobsForWorkflowRunAttempt:async()=>({data:{total_count:1,jobs:[job]}})}}};
+  await expect(findModelRun(observed,key,row.id,row.head_sha)).rejects.toThrow('MODEL_WORKER_MOVED_BEFORE_EXECUTION');
+  job.conclusion='success';
+  await expect(findModelRun(observed,key,row.id,row.head_sha)).rejects.toThrow('RESPONSE_UNKNOWN');
 });
 
 it('keeps a private PR retry pending through dispatch loss and suppresses a second dispatch within the hour', async()=>{
