@@ -1,6 +1,7 @@
+import type { GitHubClient } from '../support/github/index.js';
+
 // Native protection was reconciled for these exact default-branch consumers.
-// Unknown installations, renamed repositories and changed defaults retain the
-// historical writer until their own handoff; this is not organization-wide.
+// Other default branches must prove their handoff from current native protections.
 const retiredDefaults: Readonly<Record<number, readonly [string, string]>> = {
   1187527897: ['splrad/LayerScape', 'main'],
   1296724484: ['splrad/steward', 'main'],
@@ -21,4 +22,53 @@ export function legacyValidationRetired(
   const target = retiredDefaults[repository.id as number];
   return target !== undefined && repository.full_name === target[0]
     && repository.default_branch === target[1] && targetBranch === target[1];
+}
+
+export function checkDefaultBranchRetirement(
+  env: { LEGACY_VALIDATION_RETIRED?: string },
+  repository: { default_branch?: unknown },
+  targetBranch: unknown,
+): boolean {
+  return env.LEGACY_VALIDATION_RETIRED === 'true' && typeof targetBranch === 'string'
+    && targetBranch.length > 0 && targetBranch === repository.default_branch;
+}
+
+type BranchRule = {
+  type: string;
+  ruleset_source_type?: string;
+  ruleset_source?: string;
+  parameters?: {
+    workflows?: { repository_id: number; path: string; sha?: string }[];
+    required_status_checks?: { context: string; integration_id?: number }[];
+  };
+};
+
+export async function nativeValidationProtectsDefault(
+  gh: GitHubClient, repository: { id: number; full_name: string; default_branch: string },
+): Promise<boolean> {
+  const [owner, repo] = repository.full_name.split('/');
+  if (!owner || !repo) return false;
+  const branch = repository.default_branch;
+  const rules = await gh.paginate<BranchRule>(
+    `/repos/${owner}/${repo}/rules/branches/${encodeURIComponent(branch)}?per_page=100`,
+  );
+  const nativeWorkflow = rules.some(rule => rule.type === 'workflows'
+    && rule.ruleset_source_type === 'Organization' && rule.ruleset_source === owner
+    && rule.parameters?.workflows?.some(workflow => workflow.repository_id === 1296724484
+      && workflow.path === '.github/workflows/pr-validation-native.yml' && /^[a-f0-9]{40}$/.test(workflow.sha ?? '')));
+  if (!nativeWorkflow) return false;
+  let nativeCheck = false;
+  for (const rule of rules.filter(rule => rule.type === 'required_status_checks')) {
+    const checks = rule.parameters?.required_status_checks;
+    if (!Array.isArray(checks) || checks.some(check => typeof check?.context !== 'string' || check.context === 'PR Validation Gate')) return false;
+    if (checks.some(check => check.context === 'SPLRAD Validation' && check.integration_id === 15368)) nativeCheck = true;
+  }
+  if (!nativeCheck) return false;
+  const current = (await gh.defaultBranchProtection(owner, repo)).repository;
+  if (current?.databaseId !== repository.id || current.nameWithOwner !== repository.full_name
+    || current.defaultBranchRef?.name !== branch) return false;
+  const classic = current.defaultBranchRef.branchProtectionRule;
+  return classic === null || classic?.requiresStatusChecks === false || (classic?.requiresStatusChecks === true
+    && Array.isArray(classic.requiredStatusCheckContexts)
+    && classic.requiredStatusCheckContexts.every(name => typeof name === 'string' && name !== 'PR Validation Gate'));
 }
