@@ -21,7 +21,8 @@ it.each([
     expect(workflow.jobs.release.needs).toBe('quality');
   } else if (file === 'pr-release-impact.yml') {
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch']);
-    expect(workflow.concurrency).toEqual({group:'pr-release-impact-${{ inputs.group }}','cancel-in-progress':false});
+    expect(job.needs).toBe('resolve');
+    expect(job.concurrency).toEqual({group:'pr-release-impact-${{ needs.resolve.outputs.lane }}',queue:'max','cancel-in-progress':false});
     for (const guard of ["github.actor_id == '301115370'", "github.repository_id == '1296724484'",
       "github.ref == 'refs/heads/main'", 'github.workflow_sha == github.sha']) expect(job.if).toContain(guard);
   } else {
@@ -103,11 +104,20 @@ it('classifies inaccessible private requests before generation and keeps revisio
   const repository={id:1477727154,private:true};
   for(const status of [401,403,404,502]){
     const fail=async()=>{throw Object.assign(Error('synthetic remote error'),{status});};
-    for(const rest of [{repos:{get:fail}},{repos:{get:async()=>({data:repository})},git:{getRef:fail}}]){
+    for(const rest of [{repos:{get:fail}},{repos:{get:async()=>({data:repository}),getBranch:fail}}]){
       await expect(preflightWorker({rest})).rejects.toThrow(status===502?'RESPONSE_UNKNOWN':'WAIT_AUTH');
     }
   }
-  const rest={repos:{get:async()=>({data:repository})},git:{getRef:async()=>({data:{object:{type:'commit',sha:'a'.repeat(40)}}})}};
+  const sha='a'.repeat(40);
+  const proof={id:7,run_attempt:1,repository,head_repository:repository,workflow_id:435581626,path:'.github/workflows/test.yml',
+    event:'push',head_branch:'main',head_sha:sha,status:'completed',conclusion:'success'};
+  const job={name:'test',head_sha:sha,status:'completed',conclusion:'success'};
+  const rest={repos:{get:async()=>({data:repository}),getBranch:async()=>({data:{name:'main',protected:true,commit:{sha}}})},
+    actions:{listWorkflowRuns:async()=>({data:{workflow_runs:[proof]}}),listJobsForWorkflowRunAttempt:async()=>({data:{total_count:1,jobs:[job]}})}};
+  expect((await preflightWorker({rest})).workerSha).toBe(sha);
+  job.conclusion='skipped';
+  await expect(preflightWorker({rest})).rejects.toThrow('MODEL_WORKER_REVISION');
+  job.conclusion='success'; proof.head_sha='b'.repeat(40);
   await expect(preflightWorker({rest})).rejects.toThrow('MODEL_WORKER_REVISION');
 });
 
@@ -124,11 +134,32 @@ it('waits for a unique attributable model run after dispatch',async()=>{
     if(retries++===0)throw Object.assign(Error(),{status:404});
     return responses.shift();
   });
-  expect(await findModelRun(delayed,key,String(row.id),async()=>{})).toBe(row.id);
+  expect(await findModelRun(delayed,key,String(row.id),row.head_sha,async()=>{})).toBe(row.id);
   expect(retries).toBe(4);
   const read=(...rows:unknown[])=>client(async()=>result(...rows));
-  expect(await findModelRun(read(row),key,undefined)).toBe(row.id);
-  await expect(findModelRun(read(row),key,row.id+1)).rejects.toThrow('RESPONSE_UNKNOWN');
-  await expect(findModelRun(read(row,row),key,row.id)).rejects.toThrow('RESPONSE_UNKNOWN');
-  await expect(findModelRun(read({...row,head_sha:'wrong'}),key,row.id,async()=>{})).rejects.toThrow('RESPONSE_UNKNOWN');
+  expect(await findModelRun(read(row),key,undefined,row.head_sha)).toBe(row.id);
+  await expect(findModelRun(read(row),key,row.id+1,row.head_sha)).rejects.toThrow('RESPONSE_UNKNOWN');
+  await expect(findModelRun(read(row,row),key,row.id,row.head_sha)).rejects.toThrow('RESPONSE_UNKNOWN');
+  await expect(findModelRun(read({...row,head_sha:'wrong'}),key,row.id,row.head_sha,async()=>{})).rejects.toThrow('RESPONSE_UNKNOWN');
+});
+
+it('keeps a private PR retry pending through dispatch loss and suppresses a second dispatch within the hour', async()=>{
+  const {resumePending}=await import(new URL('../../../scripts/subscription-model.mjs',import.meta.url).href);
+  const group='a'.repeat(64);
+  const record={group,repositoryId:1296724484,number:534,head:'f'.repeat(40)};
+  const check={id:8,app:{id:4243096},head_sha:'93e8eaa278419b8b9b5ba7178f1f1317b7f91882',name:'Deferred PR release classification',
+    status:'in_progress',external_id:'883b6bea-5f15-4e06-a661-151c7a00cf45',output:{summary:JSON.stringify(record)}};
+  const github={paginate:async()=>[check],rest:{checks:{listForRef:()=>{},update:async(r:any)=>{
+    expect(r.status).toBeUndefined();check.output=r.output;
+  }}}};
+  let sent=0;
+  const central={rest:{actions:{createWorkflowDispatch:async(r:any)=>{
+    sent++;expect(r.inputs).toEqual({delivery:'retry-8',group});throw Error('lost');
+  }}}};
+  await expect(resumePending(github,central)).rejects.toThrow('lost');
+  expect(await resumePending(github,central)).toBe(0);
+  expect(sent).toBe(1);
+  check.output.summary=JSON.stringify({...record,nextAttemptAt:1});
+  await expect(resumePending(github,central)).rejects.toThrow('lost');
+  expect(sent).toBe(2);
 });
