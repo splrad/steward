@@ -31,15 +31,23 @@ function privateClient(token) {
     log:{debug(){},info(){},warn(){},error(){}}});
 }
 
+export async function preflightWorker(github) {
+  try {
+    const {data}=await github.rest.repos.get(repository);
+    if(data.id!==1477727154 || !data.private || data.archived || data.disabled) throw Error('WAIT_AUTH');
+    const {data:main}=await github.rest.git.getRef({...repository,ref:'heads/main'});
+    if(main.object.type!=='commit' || main.object.sha!==workerSha) throw Error('MODEL_WORKER_REVISION');
+    return {status:'READY',models:[model]};
+  }catch(error){
+    if([401,403,404].includes(error.status)) throw Error('WAIT_AUTH');
+    if(['WAIT_AUTH','MODEL_WORKER_REVISION'].includes(error.message)) throw error;
+    throw Error('RESPONSE_UNKNOWN');
+  }
+}
+
 export function subscriptionClient(token) {
   const github=privateClient(token);
-  async function preflight() {
-    const {data} = await github.rest.repos.get(repository);
-    if (data.id !== 1477727154 || !data.private || data.archived || data.disabled) throw Error('WAIT_AUTH');
-    const {data:main}=await github.rest.git.getRef({...repository,ref:'heads/main'});
-    if(main.object.type!=='commit'||main.object.sha!==workerSha)throw Error('MODEL_WORKER_REVISION');
-    return {status:'READY',models:[model]};
-  }
+  const preflight=()=>preflightWorker(github);
   async function call(purpose, input) {
     await preflight();
     const key = randomUUID(), {digest,parts} = encodeInput(input);

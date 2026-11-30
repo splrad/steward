@@ -97,3 +97,16 @@ it('reserves the full private wait and candidate delivery time after preparation
   expect(steps[index]['timeout-minutes']).toBeGreaterThanOrEqual(55);
   expect(jobs.event['timeout-minutes']-preparation-steps[index]['timeout-minutes']).toBeGreaterThanOrEqual(20);
 });
+
+it('classifies inaccessible private requests before generation and keeps revision changes distinct',async()=>{
+  const {preflightWorker}=await import(new URL('../../../scripts/subscription-model.mjs',import.meta.url).href);
+  const repository={id:1477727154,private:true};
+  for(const status of [401,403,404,502]){
+    const fail=async()=>{throw Object.assign(Error('synthetic remote error'),{status});};
+    for(const rest of [{repos:{get:fail}},{repos:{get:async()=>({data:repository})},git:{getRef:fail}}]){
+      await expect(preflightWorker({rest})).rejects.toThrow(status===502?'RESPONSE_UNKNOWN':'WAIT_AUTH');
+    }
+  }
+  const rest={repos:{get:async()=>({data:repository})},git:{getRef:async()=>({data:{object:{type:'commit',sha:'a'.repeat(40)}}})}};
+  await expect(preflightWorker({rest})).rejects.toThrow('MODEL_WORKER_REVISION');
+});
