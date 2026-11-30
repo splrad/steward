@@ -2,7 +2,7 @@ import {SqliteDurableStorage} from './bounded-storage.js';
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker, { handleWebhook, refreshWorkflowContractChecks, ValidationCoordinator, type Env } from '../src/index.js';
-import { legacyValidationRetired } from '../src/validation-retirement.js';
+import { legacyValidationRetired, nativeValidationProtectsDefault } from '../src/validation-retirement.js';
 import { GitHubClient, GitHubRequestError, dispatchWorkflow } from '../support/github/index.js';
 
 vi.mock('../support/github/index.js', async importOriginal => ({
@@ -295,4 +295,57 @@ it.each(['repository','retirement'])('keeps the provider floor from %s lookup fo
    clock.mockReturnValue(121000);await coordinator().alarm();expect(api.mock.calls).toHaveLength(reads);
    clock.mockReturnValue(661000);await coordinator().alarm();expect(api.mock.calls.length).toBeGreaterThan(reads);
  }finally{clock.mockRestore();}
+});
+
+describe('native handoff for a repository outside the migration inventory', () => {
+  const repository = { id: 123, full_name: 'splrad/example', default_branch: 'trunk' };
+  const workflow = { type: 'workflows', ruleset_id:18883080, ruleset_source_type: 'Organization', ruleset_source: 'splrad',
+    parameters: { workflows: [{ repository_id: 1296724484, path: '.github/workflows/pr-validation-native.yml', sha: 'a'.repeat(40) }] } };
+  const status = (context: string, integration_id = 15368) => ({ type: 'required_status_checks',
+    parameters: { required_status_checks: [{ context, integration_id }] } });
+  const native = status('SPLRAD Validation');
+  const gh = new GitHubClient('test', 'https://api.github.com', fetch, 'a'.repeat(40));
+  function protections(rules: readonly unknown[], classic: { requiresStatusChecks: boolean; requiredStatusCheckContexts: string[] } | null = null) {
+    vi.spyOn(GitHubClient.prototype, 'paginate').mockResolvedValue(rules);
+    vi.spyOn(GitHubClient.prototype, 'request').mockResolvedValue({name:'trunk', protected:true,
+      protection:{enabled:classic !== null,required_status_checks:{
+        contexts:classic?.requiredStatusCheckContexts ?? [], checks:[],
+      }},
+    });
+  }
+  it('skips the pending writer on a confirmed native default branch', async () => {
+    protections([workflow, native]);
+    const current = { ...repository, owner: { id: 302208797 }, private: true };
+    const pr = pull('trunk', repository.id);
+    vi.mocked(GitHubClient.prototype.getRepositoryById).mockResolvedValue(current);
+    vi.mocked(GitHubClient.prototype.getPullRequest).mockResolvedValue(pr);
+    await handleWebhook(request('pull_request', {action: 'opened', repository: current, pull_request: pr}), env());
+    expect(GitHubClient.prototype.request).toHaveBeenCalledWith('GET', '/repos/splrad/example/branches/trunk');
+    noGateWrites();
+  });
+  it.each([
+    [workflow], [native], [workflow, status('SPLRAD Validation', 1)], [workflow, native, status('PR Validation Gate')],
+    [workflow, native, {type: 'required_status_checks'}],
+    [{...workflow, ruleset_source_type: 'Repository'}, native],
+    [{...workflow, parameters:{workflows:[{...workflow.parameters.workflows[0], ref:'main'}]}}, native],
+    [workflow, workflow, native],
+  ])('retains the historical writer without an exclusive native contract', async (...rules) => {
+    protections(rules);
+    expect(await nativeValidationProtectsDefault(gh, repository)).toBe(false);
+  });
+  it.each([
+    [{required_status_checks:{contexts:[]}}, true],
+    [{enabled:false}, true],
+    [{}, false],
+    [{required_status_checks:{contexts:['PR Validation Gate']}}, false],
+    [{required_status_checks:{contexts:[],checks:[{context:'PR Validation Gate'}]}}, false],
+  ])('recognizes complete classic summaries and preserves unknown results', async (protection, expected) => {
+    protections([workflow, native]);
+    vi.mocked(GitHubClient.prototype.request).mockResolvedValue({name:'trunk',protected:true,protection});
+    expect(await nativeValidationProtectsDefault(gh, repository)).toBe(expected);
+  });
+  it('honors a classic protection that still requires the historical check', async () => {
+    protections([workflow, native], { requiresStatusChecks: true, requiredStatusCheckContexts: ['PR Validation Gate'] });
+    expect(await nativeValidationProtectsDefault(gh, repository)).toBe(false);
+  });
 });

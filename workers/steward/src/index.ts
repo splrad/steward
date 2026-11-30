@@ -5,7 +5,7 @@ import {forwardPagesCompletion} from './pages-completion.js';
 import {acceptWingetSubmit} from './bounded-winget-submit.js';
 import { handleBoundedRecheckRequest } from './bounded-recheck-api.js';
 export { BoundedRecheckCoordinator } from './bounded-recheck-do.js';
-import { legacyValidationRetired } from './validation-retirement.js';
+import { checkDefaultBranchRetirement, legacyValidationRetired, nativeValidationProtectsDefault } from './validation-retirement.js';
 import { SerialTaskQueue } from './serial-task-queue.js';
 import { settledPool } from "./settled-pool.js";
 import { evaluatorSha, trustedContractAuthorities } from './workflow-evaluator.js';
@@ -108,12 +108,12 @@ function respectProviderFloor(error:unknown){
   if(error instanceof GitHubRequestError && error.retryAt!==undefined)throw error;
 }
 async function currentValidationRetirement(env: Env, gh: GitHubClient, repository: any, targetBranch: unknown): Promise<boolean> {
-  if (!legacyValidationRetired(env, repository, targetBranch)) return false;
+  if (!checkDefaultBranchRetirement(env, repository, targetBranch)) return false;
   try {
     const current = await gh.getRepositoryById(repository.id);
     return current.id === repository.id && current.full_name === repository.full_name
       && current.default_branch === repository.default_branch && belongsToOrganization(current)
-      && legacyValidationRetired(env, current, targetBranch);
+      && (legacyValidationRetired(env, current, targetBranch) || await nativeValidationProtectsDefault(gh, current));
   } catch(error) {
     respectProviderFloor(error);
     // Missing current metadata cannot authorize stopping an unverified consumer.
@@ -126,7 +126,7 @@ async function ensureValidationPending(env: Env, repository: any, pull: any, all
   if (!headSha || !Number.isSafeInteger(number) || number <= 0) throw new Error("拉取请求验证输入无效");
   const [owner, repo] = splitRepository(String(repository.full_name));
   const gh = await validationClient(env, Number(repository.id));
-  if (allowRetirement && pull?.base?.repo?.id === repository.id && legacyValidationRetired(env, repository, pull?.base?.ref)) {
+  if (allowRetirement && pull?.base?.repo?.id === repository.id && checkDefaultBranchRetirement(env, repository, pull?.base?.ref)) {
     try {
       const current = await gh.getPullRequest(owner, repo, number);
       if (current.number === number && current.base?.repo?.id === repository.id
@@ -206,7 +206,7 @@ async function publishValidationState(env: Env, repository: any, workflowRunId: 
   if (pulls.length > 1) return false;
   const pull = pulls[0]!; const number = Number(pull.number);
   if (!Number.isSafeInteger(number) || number <= 0) throw new Error("拉取请求编号无效");
-  if (legacyValidationRetired(env, repository, pull.base?.ref)) {
+  if (checkDefaultBranchRetirement(env, repository, pull.base?.ref)) {
     let retired = false;
     try {
       const current = await gh.getPullRequest(owner, repo, number);
@@ -295,7 +295,7 @@ export async function refreshWorkflowContractChecks(env: Env, repositoryId: numb
     const head = commitSha(pull.head?.sha);
     if (!head || pull.state !== "open" || pull.base?.ref !== repository.default_branch) continue;
     if (Number.isSafeInteger(pull.number) && pull.number > 0 && (pullNumber === undefined || pull.number === pullNumber)
-      && pull.base?.repo?.id === repositoryId && legacyValidationRetired(env, repository, pull.base?.ref)) {
+      && pull.base?.repo?.id === repositoryId && checkDefaultBranchRetirement(env, repository, pull.base?.ref)) {
       let retired = false;
       try {
         const current = await gh.getPullRequest(owner, repo, pull.number);

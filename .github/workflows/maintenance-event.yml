@@ -1,6 +1,8 @@
 name: SPLRAD Steward / Central Maintenance
 run-name: Central maintenance ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
 on:
+  schedule:
+    - cron: '17 * * * *'
   workflow_run:
     workflows:
       - SPLRAD Steward / Sync Managed Files
@@ -104,10 +106,10 @@ jobs:
     if: >-
       github.repository == 'splrad/steward' && github.repository_id == '1296724484' &&
       github.ref == 'refs/heads/main' && github.workflow_sha == github.sha &&
-      github.event.workflow_run.repository.id == 1296724484 && github.event.workflow_run.head_repository.id == 1296724484 &&
+      (github.event_name == 'schedule' || (github.event.workflow_run.repository.id == 1296724484 && github.event.workflow_run.head_repository.id == 1296724484 &&
       github.event.workflow_run.workflow_id == 408662199 && github.event.workflow_run.path == '.github/workflows/governance-promotion.yml' &&
       github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha &&
-      github.event.workflow_run.conclusion == 'success'
+      github.event.workflow_run.conclusion == 'success'))
     concurrency:
       group: steward-deferred-classifications
       cancel-in-progress: false

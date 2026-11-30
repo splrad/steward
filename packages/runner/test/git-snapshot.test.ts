@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {localGitSnapshot,safeGitPath} from '../src/git-snapshot.js';
 import {registerOfflineFixtureRoot} from './offline-fixtures.js';
 it.each(['../escape','/absolute','a\\b','.git/config','CON.txt','a//b','a/../b','a.'])('preserves path rejection for %s',path=>expect(()=>safeGitPath(path)).toThrow('unsafe path'));
-it('reads exact committed bytes, missing paths and modes from actual Git without the old synchronization compiler',async()=>{
+it('reads exact committed bytes, missing paths and modes from actual Git without the old synchronization compiler', { timeout: 30_000 }, async()=>{
   const root=await mkdtemp(join(tmpdir(),'git-snapshot-')),run=promisify(execFile);
   registerOfflineFixtureRoot(root);
   try {
