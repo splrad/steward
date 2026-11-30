@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "repositoryId": 1296724484,
+  "pullRequestNumber": 540,
+  "currentHead": "31395d1f9d831c3412d59e7735ea9946ad6f023d",
+  "configVersion": "quality-native-comments-v1",
+  "heads": {
+    "31395d1f9d831c3412d59e7735ea9946ad6f023d": {
+      "sourceSetDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "sources": [],
+      "keys": [],
+      "checkId": null,
+      "externalId": "splrad-quality:1296724484:540:31395d1f9d831c3412d59e7735ea9946ad6f023d",
+      "observedAt": "2026-11-30T11:23:42.358Z"
+    }
+  },
+  "entries": {},
+  "cursor": 0
+}
