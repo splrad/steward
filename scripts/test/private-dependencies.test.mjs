@@ -621,6 +621,12 @@ test('model scanner requires matching declarations and installed lock entries',(
   const pkg={name:'@splrad/steward-model-jobs',private:true,version:'1',dependencies:{sample:'1.0.0'}};
   const lock={packages:{'':{...pkg},'node_modules/sample':{version:'1.0.0'}}};
   checkModelManifest(pkg,lock);
+  const range={...pkg,dependencies:{sample:'^1.0.0'}};
+  checkModelManifest(range,{packages:{...lock.packages,'':range}});
+  for(const spec of ['^2.0.0','file:../sample','git+https://example.invalid/sample.git','latest']){
+    const manifest={...pkg,dependencies:{sample:spec}};
+    assert.throws(()=>checkModelManifest(manifest,{packages:{...lock.packages,'':manifest}}),/MODEL_NPM_DECLARATION/);
+  }
   assert.throws(()=>checkModelManifest({...pkg,dependencies:{sample:'2.0.0'}},lock),/MODEL_NPM_DECLARATION/);
   assert.throws(()=>checkModelManifest({...pkg,workspaces:['other']},lock),/MODEL_MANIFEST/);
   assert.throws(()=>checkModelManifest(pkg,{packages:{'':pkg}}),/MODEL_NPM_DECLARATION/);
@@ -656,7 +662,6 @@ test('model dependency job compares Git snapshots from template adoption through
     const path=new URL(url).pathname;
     if(path==='/repos/'+action)return Response.json({private:false,id:21,owner:{id:22}});
     if(path==='/repos/'+action+'/commits/v1.0.0')return Response.json({sha:SHA});
-    if(['/dist/index.json','/nodejs/security-wg/main/vuln/core/index.json','/repos/jdx/mise/security-advisories'].includes(path))return Response.json([]);
     throw Error('Unexpected fixture request: '+path);
   });
   const tools=[];
@@ -689,6 +694,7 @@ test('model dependency job compares Git snapshots from template adoption through
   const template=commit('adopt governance inputs');
   const adoption=await compare(seed,template);
   assert.equal(adoption.complete,true);
+  assert.equal(adoption.snapshots.head.npmLockSha256,null);
   assert.deepEqual(adoption.snapshots.head.actions.map(item=>item.repo),[action]);
   assert.deepEqual(tools.splice(0),['/root/osv-reporter']);
   async function application(version){

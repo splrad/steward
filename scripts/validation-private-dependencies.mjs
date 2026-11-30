@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import YAML from 'yaml';
+import semver from 'semver';
 import {validationController,validationFileInputs,git} from './validation-input.mjs';
 import {assert,loadPolicy,checkInventory,highFindings,requireOnline,actionFindings,newActions,newPackageFindings,newTools,assertInputScope,assertGovernanceOnlyScope,assertModelJobsScope,assertCopierInputs,copierTitleBytes,configurationCallers,licenseFacts} from './private-dependency-policy.mjs';
 import {assertLifecycleScope,assertLifecycleSnapshot,lifecycleMiseVersions,assertLifecycleMissingActionLock} from './private-lifecycle-policy.mjs';
@@ -131,8 +132,8 @@ export function checkModelManifest(manifest,lock){
     const declared=manifest[field]??{}, locked=root[field]??{};
     assert(Object.keys(declared).length===Object.keys(locked).length && Object.entries(declared).every(([name,spec])=>{
       const entry=lock.packages['node_modules/'+name];
-      return typeof spec==='string' && !spec.startsWith('npm:') && locked[name]===spec &&
-        entry && (entry.name===undefined || entry.name===name);
+      return typeof spec==='string' && locked[name]===spec && entry &&
+        (entry.name===undefined || entry.name===name) && semver.satisfies(entry.version,spec);
     }),'MODEL_NPM_DECLARATION');
   }
 }
@@ -151,10 +152,13 @@ export async function main(env=process.env,resolveController=validationControlle
     report.identity=value.input;report.scanner=policy.osvImage;
     const item=managedOnly||modelWorker?null:policy.administrators.find(x=>x.repositoryId===value.input.repositoryId);
     const temporary=await mkdtemp(join(tmpdir(),'steward-private-dependencies-'));
-    const supplier={nodeReleases:JSON.parse((await publicBytes('https://nodejs.org/dist/index.json')).toString()),
-      nodeVulnerabilities:JSON.parse((await publicBytes('https://raw.githubusercontent.com/nodejs/security-wg/main/vuln/core/index.json')).toString()),miseAdvisories:[]};
-    for(let page=1;page<=10;page++){const rows=await github(`/repos/jdx/mise/security-advisories?per_page=100&page=${page}`,env.GH_TOKEN);supplier.miseAdvisories.push(...rows);if(rows.length<100)break;assert(page<10,'MISE_ADVISORY_PAGINATION');}
-    await writeFile(join(out,'supplier-data.json'),JSON.stringify(supplier));
+    let supplier;
+    if(!modelWorker){
+      supplier={nodeReleases:JSON.parse((await publicBytes('https://nodejs.org/dist/index.json')).toString()),
+        nodeVulnerabilities:JSON.parse((await publicBytes('https://raw.githubusercontent.com/nodejs/security-wg/main/vuln/core/index.json')).toString()),miseAdvisories:[]};
+      for(let page=1;page<=10;page++){const rows=await github(`/repos/jdx/mise/security-advisories?per_page=100&page=${page}`,env.GH_TOKEN);supplier.miseAdvisories.push(...rows);if(rows.length<100)break;assert(page<10,'MISE_ADVISORY_PAGINATION');}
+      await writeFile(join(out,'supplier-data.json'),JSON.stringify(supplier));
+    }
     let baseWorkflow;
     for(const side of ['base','head']){
       const sha=value.input[side],entries=tree(workspace,sha);(modelWorker?assertModelJobsScope:lifecycle?assertLifecycleScope:governanceOnly?assertGovernanceOnlyScope:assertInputScope)(entries.map(e=>e.path));const snapshot={sha,upstream:null,actions:[],coverage:[]};report.snapshots[side]=snapshot;
@@ -202,6 +206,7 @@ export async function main(env=process.env,resolveController=validationControlle
         }else{
           // A repository can adopt the shared governance files before introducing the npm application.
           assertGovernanceOnlyScope(entries.map(entry=>entry.path));
+          snapshot.npmLockSha256=null;
         }
       }
       if(!workflow&&!hasNpmInput){
