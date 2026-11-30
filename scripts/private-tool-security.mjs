@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import semver from 'semver';
 import {assert} from './private-dependency-policy.mjs';
 import {npmToolLock} from './npm-tool-lock.mjs';
+import {prepareSettingsMise} from './settings-mise-runtime.mjs';
 export async function publicBytes(url){
   const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(30000)});
   assert(response.ok,'SUPPLIER_HTTP_'+response.status);const b=Buffer.from(await response.arrayBuffer());
@@ -86,7 +87,7 @@ export function privateNodeTools(config, lock) {
   return {node:n, npm:p, toolPath};
 }
 
-export async function scanTools({workspace,entries,blob,input,output,documents,requiredWorkflow,env,run,docker,image,github,supplier}){
+export async function scanTools({workspace,entries,blob,input,output,documents,requiredWorkflow,env,run,docker,image,github,supplier,settingsPull}){
   assert(env.PRIVATE_PYTHON&&env.PRIVATE_SYFT,'TRUSTED_TOOL_PATHS');
   const parsed={};
   for(const name of ['mise.toml','mise.lock']){
@@ -124,5 +125,7 @@ export async function scanTools({workspace,entries,blob,input,output,documents,r
   // Normalize ephemeral paths before the upstream reporter compares the two actual tool versions.
   for(const group of osv.results)group.source.path='/input/npm-tool/bom.cdx.json';
   await replaceScanOutput(join(output,'npm-tool.json'),osv);
-  return {node:{version:n.version,findings:nodeFindings(n.version,supplier.nodeVulnerabilities)},mise:{versions,findings:versions.flatMap(version=>miseFindings(version,supplier.miseAdvisories))},npm:{version:p.version,integrity,bundledPackages:actual.size,moduleScopes:archiveFacts.moduleScopes},scope:'supplier advisories for tool versions; npm release archive and bundled dependencies; not exhaustive compiled binary internals',complete:true};
+  const runtimeInstall=settingsPull && await prepareSettingsMise({...settingsPull,workflow:requiredWorkflow,
+    readHead:path=>blob(workspace,entries,path),config:parsed['mise.toml'],lock:parsed['mise.lock'],node:n,npm:p,env});
+  return {node:{version:n.version,findings:nodeFindings(n.version,supplier.nodeVulnerabilities)},mise:{versions,findings:versions.flatMap(version=>miseFindings(version,supplier.miseAdvisories))},npm:{version:p.version,integrity,bundledPackages:actual.size,moduleScopes:archiveFacts.moduleScopes},runtimeInstall,scope:'supplier advisories for tool versions; npm release archive and bundled dependencies; not exhaustive compiled binary internals',complete:true};
 }
