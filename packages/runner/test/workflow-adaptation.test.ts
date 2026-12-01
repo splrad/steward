@@ -28,11 +28,20 @@ it('uses platform workflow provenance and readonly validation jobs',async()=>{
   expect(product.on).toEqual(triggers);
   expect(d.jobs.summary.if).toBe('${{ always() && ('+d.jobs.scope.if+') }}');
 });
-it('requires product selections before building or claiming signing is inapplicable',async()=>{
+it('builds the admitted product source with its packaging command and attests the selected attachments',async()=>{
   const workflow=YAML.parse(await readFile('templates/release/steward-release-publish.yml','utf8'));
-  expect(workflow.jobs.build.strategy.matrix).toEqual({unit:"${{ fromJSON('[]') }}",target:"${{ fromJSON('[]') }}"});
-  expect(workflow.jobs.build.steps.find((step:any)=>step.id==='build').run).toMatch(/^throw /);
-  expect(workflow.jobs.sign.steps.find((step:any)=>step.id==='signing').run).toBe('exit 1');
+  const delivery=workflow.jobs.delivery;
+  expect(delivery.name).toBe('delivery/root');
+  expect(delivery.needs).toBe('admit');
+  expect(workflow.jobs.admit.needs).toBe('controller');
+  const [source,build,attest,upload]=delivery.steps;
+  expect(source.with.ref).toBe('${{ inputs.source_sha }}');
+  expect(build.run).toBe('bash .github/scripts/build-release.sh');
+  expect(build.env.RELEASE_VERSION).toBe('${{ needs.admit.outputs.version }}');
+  expect(attest.uses).toMatch(/^actions\/attest@[0-9a-f]{40}$/);
+  expect(attest.with['subject-path']).toBe('dist/release/*');
+  expect(upload.with.path).toBe(attest.with['subject-path']);
+  expect(upload.with['if-no-files-found']).toBe('error');
 });
 it('activates the trusted policy tool paths before validation outside its checkout',async()=>{
   const d=YAML.parse(await readFile('.github/workflows/pr-validation-native.yml','utf8'));
