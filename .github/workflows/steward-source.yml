@@ -10,7 +10,7 @@ permissions:
 jobs:
   plan:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
-    runs-on: &linux-runner ubuntu-26.04
+    runs-on: &linux-runner ubuntu-latest
     timeout-minutes: 10
     outputs:
       profile: ${{ steps.select.outputs.profile }}
@@ -246,7 +246,7 @@ jobs:
   result:
     needs: [plan, candidate, test]
     if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch))
-    runs-on: ubuntu-26.04
+    runs-on: *linux-runner
     timeout-minutes: 2
     steps:
       - name: Require successful execution of the selected suite
