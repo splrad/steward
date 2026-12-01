@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
-import {resolvedPin,resolverUse} from './product-controller.mjs';
+import {resolvedPin,resolverUse,verifiedPagesCheckout} from './product-controller.mjs';
 import {posix} from 'node:path';
 import YAML from 'yaml';
 import {git} from './validation-input.mjs';
@@ -252,7 +252,8 @@ function readWorkflowPins(repo, revision, path, archiveReaders, publisher) {
             && /\bnode(?:\.exe)?\s+['"]?(?:\.\/)?scripts[/\\]/i.test(step.run)))) {
           throw Error('VALIDATION_CONTROLLER_CHECKOUT_MISSING ' + path);
         }
-        if (violatesControllerMountPolicy(step.run, runDirectory)) {
+        const selectsVerifiedPages = central && path.endsWith('/pages.yml') && index>0 && verifiedPagesCheckout(steps,index-1);
+        if (!selectsVerifiedPages && violatesControllerMountPolicy(step.run, runDirectory)) {
           throw Error('VALIDATION_CONTROLLER_MOUNT_MUTATION ' + path);
         }
       }
@@ -278,14 +279,17 @@ function readWorkflowPins(repo, revision, path, archiveReaders, publisher) {
       const archiveReader = path === defaultBuildWorkflow && jobId === 'build' && mount === archiveReaderPath;
       if (!archiveReader && mount !== controllerPath) throw Error('VALIDATION_CONTROLLER_CHECKOUT_MOUNT ' + path);
       const selected = central && !archiveReader;
-      if (selected ? step.with.ref !== resolvedPin || !jobNeeds(job).includes('controller') : !isPin(step.with.ref)) throw Error('VALIDATION_CONTROLLER_PIN_INVALID ' + path);
+      const pagesCheckout=selected && path.endsWith('/pages.yml');
+      if (pagesCheckout && !verifiedPagesCheckout(steps,index)) throw Error('VALIDATION_CONTROLLER_PAGES_RUNTIME_PIN');
+      const checkoutPin=pagesCheckout ? resolvedPin : step.with.ref;
+      if (selected ? checkoutPin !== resolvedPin || !jobNeeds(job).includes('controller') : !isPin(step.with.ref)) throw Error('VALIDATION_CONTROLLER_PIN_INVALID ' + path);
       if (archiveReader) {
         // The configuration panel can update one archive producer while preserving the others.
         const key = archiveReaderKey(step, steps[index + 1], steps[index + 2]);
         if (archiveReaders.has(key)) throw Error('VALIDATION_CONTROLLER_ARCHIVE_READER_WIRING');
         archiveReaders.set(key, step.with.ref);
       } else {
-        jobController = step.with.ref;
+        jobController = checkoutPin;
         primaryCheckoutJobs.add(jobId);
         pin(jobController, ['jobs', jobId, 'steps', index, 'with', 'ref']);
       }

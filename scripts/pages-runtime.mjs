@@ -1,4 +1,4 @@
-import {resolvedPin,resolverUse} from './product-controller.mjs';
+import {resolvedPin,resolverUse,verifiedPagesCheckout} from './product-controller.mjs';
 import {readFile,writeFile,appendFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -23,7 +23,7 @@ export function pagesDefinition(bytes) {
     if (central) check([d.jobs[key].needs].flat().includes('controller') && d.jobs[key].env?.STEWARD_CONTROLLER_SHA===pin, 'CONTROLLER_PIN');
     const steps=d.jobs[key].steps??[];
     const controllers=steps.filter(s=>s.with?.repository==='splrad/steward');
-    check(controllers.length===1&&controllers[0].with.ref===pin&&controllers[0].with.path==='controller'
+    check(controllers.length===1&&(central?verifiedPagesCheckout(steps,steps.indexOf(controllers[0])):controllers[0].with.ref===pin)&&controllers[0].with.path==='controller'
       &&controllers[0].with['persist-credentials']===false,'CONTROLLER_PIN');
   }
   check(d.jobs.deploy.environment?.name==='github-pages'&&d.jobs.deploy.needs?.includes('build')&&d.jobs.deploy.needs?.includes('select'),'DEPLOY_NEEDS');

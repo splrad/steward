@@ -3,7 +3,7 @@ import {writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import YAML from 'yaml';
-import {consumerController,lockProductController,recoveredController,publishedController,verifyProductRollbacks,resolverUse,resolvedPin} from './product-controller.mjs';
+import {consumerController,verifiedPagesCheckout,checkoutProductController,lockProductController,recoveredController,publishedController,verifyProductRollbacks,resolverUse,resolvedPin} from './product-controller.mjs';
 import {pagesDefinition} from './pages-runtime.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -213,7 +213,8 @@ test('current seeds resolve one controller and bind product delivery and Pages t
     assert.equal(workflow.jobs.controller.uses,resolverUse);
     for(const job of Object.values(workflow.jobs)) {
       for(const step of job.steps??[])if(step.with?.repository==='splrad/steward') {
-        assert.equal(step.with.ref,resolvedPin);
+        if (workflow.jobs.select) assert(verifiedPagesCheckout(job.steps,job.steps.indexOf(step)));
+        else assert.equal(step.with.ref,resolvedPin);
         assert([job.needs].flat().includes('controller'));
       }
     }
@@ -249,4 +250,18 @@ test('the product entry selects the new promotion and recovers the previous run 
   assert.equal((await runner('19','1',{GITHUB_ACTOR_ID:'301115370',FROZEN_SHA:sha(70)})).output,first.output);
   await assert.rejects(runner('19','1',{FROZEN_SHA:sha(70)}),/DISPATCH/);
   await assert.rejects(runner('19','1',{GITHUB_ACTOR_ID:'301115370',FROZEN_SHA:sha(22)}),/UNPUBLISHED/);
+});
+
+test('Pages only switches within the promoted history to an immutable version',()=>{
+  const old=sha(70),promoted=sha(71);
+  let head=promoted, tags='controller-v70';
+  const git=args=>{
+    if(args[0]==='rev-parse') return head;
+    if(args[0]==='merge-base') {assert.deepEqual(args,['merge-base','--is-ancestor',old,'HEAD']);return '';}
+    if(args[0]==='tag') return tags;
+    assert.deepEqual(args,['-c','core.hooksPath=','switch','--detach',old]);head=old;
+  };
+  checkoutProductController(old,git);assert.equal(head,old);
+  head=promoted;tags='other';assert.throws(()=>checkoutProductController(old,git),/UNPUBLISHED/);
+  assert.equal(head,promoted);
 });

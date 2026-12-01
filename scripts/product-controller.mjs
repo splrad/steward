@@ -82,4 +82,26 @@ export async function lockProductController(env, command=execFileSync) {
   if (record) await writeFile(receiptPath,JSON.stringify({repository:entry.repository,repositoryId:String(id),runId,sha:selected}),{flag:'wx'});
   await appendFile(env.GITHUB_OUTPUT,'sha='+selected+'\nrecord='+record+'\n');
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await lockProductController(process.env);
+export const selectCheckoutCommand = 'node scripts/product-controller.mjs checkout';
+
+export function verifiedPagesCheckout(steps,index) {
+  const checkout=steps[index], select=steps[index+1];
+  return checkout?.with?.repository==='splrad/steward' && checkout.with.ref==='steward/validated-controller' &&
+    checkout.with.path==='controller' && checkout.with['fetch-depth']===0 && checkout.with['persist-credentials']===false &&
+    select?.run===selectCheckoutCommand && select['working-directory']==='controller' &&
+    !Object.hasOwn(select,'if') && !Object.hasOwn(select,'env') && !Object.hasOwn(select,'shell');
+}
+
+export function checkoutProductController(sha, git=(args)=>execFileSync('git',args,{encoding:'utf8'}).trim()) {
+  if (!valid(sha)) throw Error('PRODUCT_CONTROLLER_VERSION');
+  if (git(['rev-parse','HEAD'])===sha) return;
+  git(['merge-base','--is-ancestor',sha,'HEAD']);
+  const tags=git(['tag','--points-at',sha]).split(/\r?\n/);
+  if (!tags.some(tag=>/^controller-v[1-9][0-9]*$/.test(tag))) throw Error('PRODUCT_CONTROLLER_UNPUBLISHED');
+  git(['-c','core.hooksPath=','switch','--detach',sha]);
+  if (git(['rev-parse','HEAD'])!==sha) throw Error('PRODUCT_CONTROLLER_CHECKOUT');
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  if (process.argv[2]==='checkout') checkoutProductController(process.env.STEWARD_CONTROLLER_SHA);
+  else await lockProductController(process.env);
+}
