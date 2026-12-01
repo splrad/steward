@@ -315,20 +315,28 @@ export async function recordedProductController(reader:NativeEvidenceReader, run
   const attempts=await reader.jobAttempts(run.id,run.runAttempt);
   const producers=attempts.flatMap(attempt=>attempt.jobs).filter(job=>job.name==='controller / Resolve product controller'
     &&job.conclusion==='success'&&job.steps.some(step=>step.name==='Record selected controller for this run'&&step.conclusion==='success'));
+  check(Array.isArray(inventory.artifacts) && inventory.total_count===inventory.artifacts.length && inventory.total_count<=1,'controller receipt inventory');
   if(inventory.total_count===0 && producers.length===0)return null;
+  check(producers.length===1 && producers[0]!.headSha===run.headSha,'controller receipt producer');
+  const log=(await reader.response('actions/jobs/'+producers[0]!.id+'/logs',1024*1024)).bytes;
+  const lines=new TextDecoder('utf-8',{fatal:true}).decode(log).split(/\r?\n/);
+  const selected=lines.flatMap(line=>line.match(/ Steward selected controller ([a-f0-9]{40})$/)?.slice(1)??[]);
+  const url=' Artifact download URL: https://github.com/'+reader.repository+'/actions/runs/'+run.id+'/artifacts/';
+  const uploads=lines.filter(line=>line.includes(url)).map(line=>line.slice(line.indexOf(url)+url.length));
+  check(selected.length===1 && uploads.length===1 && /^[1-9][0-9]*$/.test(uploads[0]!),'controller job record');
+  // A full rerun can remove the prior artifact before starting the next runner.
+  // The completed job and its original upload ID remain independently addressable.
+  if(inventory.total_count===0)return selected[0]!;
   const artifact=inventory.artifacts?.[0];
-  check(producers.length===1 && producers[0]!.headSha===run.headSha && inventory.total_count===1 && artifact?.name===name && !artifact.expired && positive(artifact.id)
-    && artifact.workflow_run?.id===run.id && artifact.workflow_run?.head_sha===run.headSha,'controller receipt producer');
+  check(artifact?.name===name && positive(artifact.id) && String(artifact.id)===uploads[0] &&
+    (!artifact.workflow_run || (artifact.workflow_run.id===run.id && artifact.workflow_run.head_sha===run.headSha)),'controller receipt producer');
+  if(artifact.expired===true)return selected[0]!;
   const bytes=(await reader.response('actions/artifacts/'+artifact.id+'/zip',64*1024)).bytes;
   check(artifact.size_in_bytes===bytes.length && artifact.digest==='sha256:'+hash(bytes),'controller receipt digest');
   const receipt=await artifactJson(bytes,'controller-receipt.json') as Record<string,unknown>;
   check(receipt?.repository===reader.repository && receipt.repositoryId===String(run.repositoryId) && receipt.runId===String(run.id)
-    && typeof receipt.sha==='string' && /^[a-f0-9]{40}$/.test(receipt.sha),'controller receipt identity');
-  const log=(await reader.response('actions/jobs/'+producers[0]!.id+'/logs',1024*1024)).bytes;
-  const lines=new TextDecoder().decode(log).split(/\r?\n/);
-  const url='Artifact download URL: https://github.com/'+reader.repository+'/actions/runs/'+run.id+'/artifacts/'+artifact.id;
-  check(lines.some(line=>line.endsWith(' '+url))&&lines.some(line=>line.endsWith(' Steward selected controller '+receipt.sha)),'controller job record');
-  return receipt.sha as string;
+    && receipt.sha===selected[0],'controller receipt identity');
+  return selected[0]!;
 }
 async function workflowSource(reader: NativeEvidenceReader, run: NativeRun, context: EvidenceContext) {
   const workflow = await reader.json(`actions/workflows/${run.workflowId}`);
