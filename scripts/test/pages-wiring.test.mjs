@@ -11,7 +11,7 @@ import {pagesInputDigest,pagesRunName,workflowPagesOptions} from '../select-page
 import {pagesDefinition,currentPagesSource,preflightPages,checkPagesArtifact,pagesArtifactName,pagesDeployment} from '../pages-runtime.mjs';
 import {servicePages,pagesRunInventory,sourceOptions} from '../pages-maintenance.mjs';
 
-const bytes=await readFile(new URL('../../templates/release/pages.yml',import.meta.url));
+const bytes=await readFile(new URL('./fixtures/legacy-pages.yml',import.meta.url));
 const workflowDoc=YAML.parse(bytes.toString()),pin=workflowDoc.env.STEWARD_CONTROLLER_SHA,S='a'.repeat(40),N='b'.repeat(40);
 const START=Date.parse('2026-10-31T00:00:00Z');
 function fixture() {

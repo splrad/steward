@@ -1,3 +1,4 @@
+import {consumerController} from './product-controller.mjs';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -129,6 +130,14 @@ export async function servicePages({io,repository,store,coordinator,appBotId,tok
       &&(site.unit??'')===options.unitId,'REPOSITORY_POLICY_CONFLICT');
     if(!options.mode)return {status:'DISABLED'};
     return currentPagesSource({...options,publicOnly:completion!==undefined},{
+      selectedController:async()=>{
+        const central=new NativeEvidenceReader(io,'splrad/steward');
+        const ref=await central.json('git/ref/heads/steward/validated-controller');
+        check(ref.ref==='refs/heads/steward/validated-controller' && ref.object?.type==='commit'
+          && /^[a-f0-9]{40}$/.test(ref.object.sha),'CONTROLLER_SOURCE');
+        const records=JSON.parse((await pagesContent(central,'config/governance/controller-update-consumers.json',ref.object.sha)).toString());
+        return consumerController(repository.id,ref.object.sha,records);
+      },
       verifyRelease:input=>verifyPagesRelease(input,{gh:args=>nativeGhCommand(args,token),download:nativeReleaseDownload(token)})});
   });
   const desired=await current();if(desired.status!=='READY')return {status:desired.status};
@@ -203,7 +212,7 @@ export async function servicePages({io,repository,store,coordinator,appBotId,tok
   const claimedSource=await current();if(claimedSource.status!=='READY'||!same(claimedSource.source,source))return {status:'STALE'};
   if((await inventory()).some(r=>r.status!=='completed'||maintenanceFailed(r.conclusion)&&(!deployment||Date.parse(r.created_at)>=Date.parse(deployment.deployedAt))))return {status:'WAIT'};
   if((await reader.json('actions/workflows/pages.yml')).state!=='active')return {status:'DISABLED'};
-  let response;try{response=await bounded.request('POST',reader.path(`actions/workflows/${workflow.id}/dispatches`),undefined,{ref:source.ref,inputs:pagesDispatchInputs(source)});}catch{}
+  let response;try{response=await bounded.request('POST',reader.path(`actions/workflows/${workflow.id}/dispatches`),undefined,{ref:source.ref,inputs:{...pagesDispatchInputs(source),...(desired.centralController?{controller_sha:source.controllerSha}:{})}});}catch{}
   const result=structuredClone(claim);result.requests.at(-1).responseStatus=response?.status??null;result.observedAt=stamp();await store.save(result,claim);
   const after=await inventory();return {status:after.some(r=>r.event==='workflow_dispatch'&&Date.parse(r.created_at)>=Date.parse(claim.requests.at(-1).requestedAt))?'ACCEPTED':'UNKNOWN'};
 }

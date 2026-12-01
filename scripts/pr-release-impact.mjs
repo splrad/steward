@@ -164,11 +164,12 @@ async function main(env) {
       env.GITHUB_REPOSITORY_ID !== '1296724484' || env.GITHUB_REF !== 'refs/heads/main') throw Error('IMPACT_DISPATCH');
   const app = await nativeReleaseApp(env.STEWARD_APP_PRIVATE_KEY, authenticatedBotIdentityTransport(fetch,env.STEWARD_CENTRAL_TOKEN));
   const retry = /^retry-([1-9][0-9]*)$/.exec(inputs.delivery);
-  let target, delivery;
+  let target, delivery, force = Boolean(manual);
   if (manual || retry) {
     const record = manual ? {repositoryId:1296724484,number:Number(manual[1]),head:manual[2]} :
       await readRetryTarget(env.STEWARD_MODEL_TOKEN,Number(retry[1]),inputs.group);
     if (!record) return;
+    force ||= record.force === true;
     target = await freshTarget(app,record);
     delivery = record.delivery ?? randomUUID();
   } else {
@@ -188,11 +189,11 @@ async function main(env) {
   if (lane !== env.IMPACT_LANE) throw Error('IMPACT_DISPATCH');
   const sdk = subscriptionClient(env.STEWARD_MODEL_TOKEN);
   try {
-    const outcome = await app.forRepository(target.repositoryId, token => classifyPull(target, impactIO(target, token), input=>sdk.call('classify',input)),'release-label');
+    const outcome = await app.forRepository(target.repositoryId, token => classifyPull(target, impactIO(target, token), input=>sdk.call('classify',input,{scope:[target.repositoryId,target.number],force,delivery})),'release-label');
     process.stdout.write('Release impact classification: ' + outcome + '\n');
     if (manual) process.stdout.write('Reviewed Steward PR #'+target.number+' at '+target.head+'\n');
   } catch(error) {
-    if (!retry) await deferClassification(env.STEWARD_MODEL_TOKEN,{delivery,group:lane},target);
+    if (!retry) await deferClassification(env.STEWARD_MODEL_TOKEN,{delivery,group:lane,force},target);
     throw error;
   }
   if (retry) await finishRetry(env.STEWARD_MODEL_TOKEN,Number(retry[1]));

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { registerOfflineFixtureRoot, permitOfflineCommand } from './offline-fixtures.js';
 import { isolatedBuildEnvironment } from '../src/build-environment.js';
-import { evidenceFixture, digest, NOW } from './native-evidence-fixture.js';
+import { evidenceFixture, digest, NOW, zipResult } from './native-evidence-fixture.js';
 import { archiveFile, inspectNativeCycle } from '../src/native-release-evidence.js';
 import { prepareChannelDispatch } from '../src/release-run.js';
 import { releaseProtectionFixture } from './fixtures/release-protection.js';
@@ -295,3 +295,33 @@ it('archives original native evidence and stops outside the rerun window without
   const parent=await f.git('-C',f.remote,'show','-s','--format=%P',readback.head);
   expect(parent).toBe(f.initial.head);
 },60_000);
+
+it('binds a product-selected controller receipt to the immutable workflow, run and frozen release', async()=>{
+  const f=evidenceFixture(), repo=f.context.repository, sha=f.context.cycle.controllerSha;
+  const selector='.github/workflows/product-controller.yml';
+  const receipt={repository:repo,repositoryId:String(f.context.repositoryId),runId:'100',sha};
+  const bootstrap='jobs:\n  resolve:\n    steps:\n      - uses: actions/checkout@'+'d'.repeat(40)+'\n        with: {repository: splrad/steward, ref: steward/validated-controller}';
+  const workflow=JSON.stringify({jobs:{
+    controller:{uses:'$/'+selector,with:{frozen_sha:'${{ inputs.controller_sha }}'}},
+    build:{needs:'controller',steps:[{uses:'actions/checkout@'+'d'.repeat(40),with:{repository:'splrad/steward',ref:'${{ needs.controller.outputs.sha }}'}}]}
+  }});
+  const io={...f.io,request:async(...args:Parameters<typeof f.io.request>)=>{
+    const path=args[1],zip=zipResult(receipt,'controller-receipt.json');
+    if(path.includes('/contents/')) {
+      const name=path.split('/contents/')[1]!.split('?')[0]!;
+      const bytes=Buffer.from(name===selector?bootstrap:workflow);
+      return f.response({type:'file',encoding:'base64',path:name,content:bytes.toString('base64'),size:bytes.length,
+        sha:createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')});
+    }
+    if(path.endsWith('/artifacts?name=steward-controller-100'))return f.response({total_count:1,artifacts:[{
+      id:800,name:'steward-controller-100',expired:false,workflow_run:{id:100,head_sha:f.context.cycle.sourceSha},
+      size_in_bytes:zip.length,digest:'sha256:'+digest(zip)}]});
+    if(path.endsWith('/artifacts/800/zip'))return {...f.response(''),bytes:zip};
+    return f.io.request(...args);
+  }};
+  const observed=await inspectNativeCycle(f.context,[],io,NOW);
+  expect(observed.archives[0]?.executorControllerSha).toBe(sha);
+  expect(observed.archives[0]?.sourceBlobs.map(item=>item.path)).toContain(selector);
+  receipt.runId='101';
+  expect((await inspectNativeCycle(f.context,[],io,NOW)).archives).toHaveLength(0);
+});

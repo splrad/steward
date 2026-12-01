@@ -268,7 +268,7 @@ test('selects entries covering all PR bases and files and the actual default bra
 
 test('retains the product signing job and untouched release units when changing one managed producer',async()=>{
   const {renderBuild,adaptBuild}=await import('./fixtures/legacy-build-workflow.mjs');
-  const seed=await readFile('templates/release/steward-release-publish.yml','utf8');
+  const seed=await readFile('templates/lifecycle-sample/legacy-release-publish.yml','utf8');
   const target=(unit,label)=>({unit,target:'native',files:[{id:unit,path:unit+'.zip'}],recipe:{runner:label,output:'out',steps:[
     {name:'Run reviewed packaging entry',shell:'pwsh',run:'node product/.github/actions/configuration/'+unit+'/native/run.mjs'}]}});
   const one=target('one','ubuntu-24.04'),two=target('two','windows-2025');

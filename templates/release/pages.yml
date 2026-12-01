@@ -18,6 +18,9 @@ on:
         type: string
         required: false
         default: ''
+      controller_sha:
+        type: string
+        required: false
       input_digest:
         type: string
         required: true
@@ -27,14 +30,23 @@ concurrency:
   queue: max
   cancel-in-progress: false
 env:
-  STEWARD_CONTROLLER_SHA: c83f0e8ec52f87b2cbcb745496f0a76d69f558f6
   # The configuration PR writes the selected source and release unit to these fields.
   STEWARD_DOCS_SOURCE: ${{ vars.STEWARD_DOCS_SOURCE || 'default-branch' }}
   STEWARD_DOCS_UNIT: ${{ vars.STEWARD_DOCS_UNIT }}
   STEWARD_DOCS_APPROVED_SOURCE: ${{ vars.STEWARD_DOCS_SOURCE }}
   STEWARD_DOCS_APPROVED_UNIT: ${{ vars.STEWARD_DOCS_UNIT }}
 jobs:
+  controller:
+    uses: $/.github/workflows/product-controller.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      frozen_sha: ${{ inputs.controller_sha }}
   select:
+    env:
+      STEWARD_CONTROLLER_SHA: ${{ needs.controller.outputs.sha }}
+    needs: controller
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -43,7 +55,7 @@ jobs:
       attestations: read
     outputs:
       ready: ${{ steps.source.outputs.ready }}
-      public_source: ${{ steps.source.outputs.public_source || steps.authorization.outputs.matches }}
+      public_source: ${{ steps.source.outputs.public_source }}
       source: ${{ steps.source.outputs.source }}
       source_sha: ${{ steps.source.outputs.source_sha }}
       input_digest: ${{ steps.source.outputs.input_digest }}
@@ -51,7 +63,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: splrad/steward
-          ref: c83f0e8ec52f87b2cbcb745496f0a76d69f558f6
+          ref: ${{ needs.controller.outputs.sha }}
           path: controller
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
@@ -152,10 +164,12 @@ jobs:
           path: ${{ steps.output.outputs.directory }}
           retention-days: 1
   deploy:
+    env:
+      STEWARD_CONTROLLER_SHA: ${{ needs.controller.outputs.sha }}
     # The deployment source variable is set only after public deployment is approved.
     if: needs.select.outputs.ready == 'true' && needs.select.outputs.public_source == 'true'
     name: deploy/${{ needs.select.outputs.input_digest }}
-    needs: [select, build]
+    needs: [controller, select, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     permissions:
@@ -172,7 +186,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: splrad/steward
-          ref: c83f0e8ec52f87b2cbcb745496f0a76d69f558f6
+          ref: ${{ needs.controller.outputs.sha }}
           path: controller
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0

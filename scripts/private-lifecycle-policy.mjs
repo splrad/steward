@@ -38,8 +38,13 @@ export async function assertLifecycleSnapshot(files,{controllerSha,verifyControl
     assert(refs[0]===controllerSha||(verifyController&&await verifyController(refs[0])),'LIFECYCLE_CONTROLLER_UNTRUSTED');
     const templatePath='templates/release/'+path.split('/').at(-1);
     assert(refs[0]===controllerSha||loadControllerTemplate,'LIFECYCLE_TEMPLATE_SOURCE');
-    const template=loadControllerTemplate?await loadControllerTemplate(refs[0],templatePath)
+    let template=loadControllerTemplate?await loadControllerTemplate(refs[0],templatePath)
       :await readFile(new URL('../'+templatePath,import.meta.url));
+    // The registered private lifecycle fixture still uses the original v1 build contract.
+    if (path===lifecycleWorkflows[0] && YAML.parse(template.toString()).jobs?.controller) {
+      const legacy='templates/lifecycle-sample/legacy-release-publish.yml';
+      template=loadControllerTemplate?await loadControllerTemplate(refs[0],legacy):await readFile(new URL('../'+legacy,import.meta.url));
+    }
     const expected=YAML.parse(template.toString('utf8'));
     if(lifecycleUpdaters.every(p=>files.has(p)))for(const [jobId,job] of Object.entries(actual.jobs??{}))if(job.uses){
       // Renovate needs the branch comment to derive currentValue for a SHA-only

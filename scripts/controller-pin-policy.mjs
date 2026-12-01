@@ -1,3 +1,6 @@
+import {readFileSync} from 'node:fs';
+import {isDeepStrictEqual} from 'node:util';
+import {resolvedPin,resolverUse} from './product-controller.mjs';
 import {posix} from 'node:path';
 import YAML from 'yaml';
 import {git} from './validation-input.mjs';
@@ -144,7 +147,7 @@ const identityScripts = new Set([
   admissionCommand + 'identity.json\nif ($LASTEXITCODE) { exit $LASTEXITCODE }',
 ]);
 
-function verifyNativePublisher(workflow, bytes, {path, delivery}) {
+function verifyNativePublisher(workflow, bytes, {path, delivery}, central) {
   verifyDispatchWorkflow(bytes, {purpose: 'build', inputs: buildInputs, buildWorkflow: path});
   const handoff = applyWorkflowDelivery(delivery, bytes);
   if (delivery.units.some(unit => !handoff.units.get(unit.id)?.has('github-release'))) {
@@ -152,7 +155,8 @@ function verifyNativePublisher(workflow, bytes, {path, delivery}) {
   }
   assertProductDelivery(delivery);
   const jobs = new Map(Object.entries(workflow.jobs));
-  const admission = [...jobs].find(([, job]) => successOnly(job) && jobNeeds(job).length === 0 && job.steps?.some((step, index) => {
+  const prerequisites = job => jobNeeds(job).filter(id => !central || id !== 'controller');
+  const admission = [...jobs].find(([, job]) => successOnly(job) && prerequisites(job).length === 0 && job.steps?.some((step, index) => {
     const shell = step.shell ?? job.defaults?.run?.shell ?? workflow.defaults?.run?.shell;
     if (shell !== 'pwsh' || typeof step.run !== 'string' || !identityScripts.has(normalizedScript(step.run)) ||
         !successOnly(step)) return false;
@@ -162,7 +166,7 @@ function verifyNativePublisher(workflow, bytes, {path, delivery}) {
       isCheckout(step.uses) && isPin(step.uses.split('@')[1]) && successOnly(step)
       && step.with?.path === mount && step.with.repository === repository
       && step.with['persist-credentials'] === false && ref(step.with.ref));
-    return binds && checkout('controller', controllerRepository, isPin)
+    return binds && checkout('controller', controllerRepository, ref=>central ? ref===resolvedPin : isPin(ref))
       && checkout('product', undefined, ref => ref === '${{ github.sha }}')
       && checkout('state', undefined, ref => ref === 'steward/release-state');
   }));
@@ -171,7 +175,7 @@ function verifyNativePublisher(workflow, bytes, {path, delivery}) {
   const passesAdmission = id => {
     if (admitted.has(id)) return admitted.get(id);
     admitted.set(id, false);
-    const job = jobs.get(id), needs = job && jobNeeds(job);
+    const job = jobs.get(id), needs = job && prerequisites(job);
     const result = Boolean(job && successOnly(job) && Array.isArray(needs) && needs.length && needs.every(passesAdmission));
     admitted.set(id, result);
     return result;
@@ -202,6 +206,12 @@ function readWorkflowPins(repo, revision, path, archiveReaders, publisher) {
   if (document.errors.length) throw document.errors[0];
   const workflow = document.toJS();
   const jobs = Object.entries(workflow?.jobs ?? {});
+  const central = Object.hasOwn(workflow.jobs,'controller');
+  if (central) {
+    const resolver = {uses:resolverUse, permissions:{actions:'read',contents:'read'}};
+    if (!path.endsWith('/channel-preflight.yml')) resolver.with = {frozen_sha:'${{ inputs.controller_sha }}'};
+    if (!isDeepStrictEqual(workflow.jobs.controller,resolver)) throw Error('VALIDATION_CONTROLLER_RESOLVER');
+  }
   const controllerPins = [];
   const primaryCheckoutJobs = new Set();
   const pin = (sha, location) => {
@@ -213,7 +223,7 @@ function readWorkflowPins(repo, revision, path, archiveReaders, publisher) {
     const mountsController = steps.some(step => isCheckout(step.uses) && isControllerMount(step.with?.path));
     let jobController;
     // The managed workflows declare controller entry points directly.
-    if ([job, ...steps].some(entry => typeof entry.uses === 'string' && entry.uses.startsWith('./'))) {
+    if (jobId !== 'controller' && [job, ...steps].some(entry => typeof entry.uses === 'string' && entry.uses.startsWith('./'))) {
       throw Error('VALIDATION_CONTROLLER_LOCAL_USES ' + path);
     }
     for (const [index, step] of steps.entries()) {
@@ -267,7 +277,8 @@ function readWorkflowPins(repo, revision, path, archiveReaders, publisher) {
       }
       const archiveReader = path === defaultBuildWorkflow && jobId === 'build' && mount === archiveReaderPath;
       if (!archiveReader && mount !== controllerPath) throw Error('VALIDATION_CONTROLLER_CHECKOUT_MOUNT ' + path);
-      if (!isPin(step.with.ref)) throw Error('VALIDATION_CONTROLLER_PIN_INVALID ' + path);
+      const selected = central && !archiveReader;
+      if (selected ? step.with.ref !== resolvedPin || !jobNeeds(job).includes('controller') : !isPin(step.with.ref)) throw Error('VALIDATION_CONTROLLER_PIN_INVALID ' + path);
       if (archiveReader) {
         // The configuration panel can update one archive producer while preserving the others.
         const key = archiveReaderKey(step, steps[index + 1], steps[index + 2]);
@@ -290,7 +301,10 @@ function readWorkflowPins(repo, revision, path, archiveReaders, publisher) {
       throw Error('VALIDATION_CONTROLLER_PAGES_RUNTIME_CHECKS');
     }
     const variable = 'STEWARD_CONTROLLER_SHA';
-    pin(workflow.env?.[variable], ['env', variable]);
+    if (central) {
+      if (workflow.env && Object.hasOwn(workflow.env,variable) || [...primaryCheckoutJobs].some(id =>
+        workflow.jobs[id].env?.[variable] !== resolvedPin)) throw Error('VALIDATION_CONTROLLER_PAGES_RUNTIME_PIN');
+    } else pin(workflow.env?.[variable], ['env', variable]);
     for (const [jobId, job] of jobs) {
       if (job.env && Object.hasOwn(job.env, variable)) pin(job.env[variable], ['jobs', jobId, 'env', variable]);
       for (const [index, {env}] of (job.steps ?? []).entries()) {
@@ -298,16 +312,15 @@ function readWorkflowPins(repo, revision, path, archiveReaders, publisher) {
       }
     }
   }
-  const reusable = jobs.filter(([, job]) => typeof job.uses === 'string'
-    && job.uses.toLowerCase().startsWith(controllerWorkflowPrefix));
+  const reusable = jobs.filter(([id, job]) => id !== 'controller' && typeof job.uses === 'string' && job.uses.toLowerCase().startsWith(controllerWorkflowPrefix));
   if (path === publisher.path && publisher.delivery) {
-    verifyNativePublisher(workflow, bytes, publisher);
+    verifyNativePublisher(workflow, bytes, publisher, central);
   } else if ((path === publisher.path || path === defaultBuildWorkflow) && !reusable.some(([, job]) =>
     job.uses.toLowerCase().startsWith(controllerWorkflowPrefix + 'product-release.yml@'))) {
     throw Error('VALIDATION_CONTROLLER_REUSABLE_WORKFLOW_MISSING ' + path);
   }
   for (const [jobId, job] of reusable) pin(job.uses.slice(job.uses.lastIndexOf('@') + 1), ['jobs', jobId, 'uses']);
-  if (!controllerPins.every(({sha}) => isPin(sha))) throw Error('VALIDATION_CONTROLLER_PIN_INVALID ' + path);
+  if (!controllerPins.every(({sha}) => central ? sha === resolvedPin : isPin(sha))) throw Error('VALIDATION_CONTROLLER_PIN_INVALID ' + path);
   return controllerPins;
 }
 
@@ -317,6 +330,11 @@ function readRevisionPins(workspace, revision, publisher) {
   if (publisher.path !== defaultBuildWorkflow
     && !git(workspace, ['ls-tree', revision, '--', defaultBuildWorkflow]).length) paths.delete(defaultBuildWorkflow);
   const pins = [...paths].flatMap(path => readWorkflowPins(workspace, revision, path, archiveReaders, publisher));
+  if (pins.some(pin=>pin.sha===resolvedPin)) {
+    const local=git(workspace,['cat-file','blob',revision+':.github/workflows/product-controller.yml']);
+    const canonical=readFileSync(new URL('../.github/workflows/product-controller.yml',import.meta.url));
+    if (!isDeepStrictEqual(YAML.parse(local.toString()),YAML.parse(canonical.toString()))) throw Error('VALIDATION_CONTROLLER_RESOLVER_WORKFLOW');
+  }
   return {controller: new Set(pins.map(pin => pin.sha)), versions: new Set(pins.map(pin => pin.version)), archiveReaders};
 }
 
@@ -364,7 +382,7 @@ export function verifyLayerScapeControllerPins(workspace, input, policy, promote
     && (!nextPublisher.delivery || !hasOfficialDraftSettings(nextPublisher.settings))) {
     throw Error('VALIDATION_CONTROLLER_OFFICIAL_DRAFT_REQUIRED');
   }
-  const watched = [...managedWorkflows, priorPublisher.path, nextPublisher.path];
+  const watched = [resolverUse.slice(2), ...managedWorkflows, priorPublisher.path, nextPublisher.path];
   if (priorPublisher.delivery || nextPublisher.delivery) watched.push(deliveryFile, releasePleaseFile);
   if (!input.changedPaths.some(path => watched.includes(path))) return;
 
@@ -373,8 +391,8 @@ export function verifyLayerScapeControllerPins(workspace, input, policy, promote
   if (after.controller.size !== 1) throw Error('VALIDATION_CONTROLLER_PIN_MISMATCH');
   const [candidate] = after.controller;
   const controllerChanged = before.controller.size !== 1 || !before.controller.has(candidate);
-  verifyVersionLabels(policy, before.versions, after.versions, candidate, controllerChanged);
-  if (controllerChanged) {
+  if (candidate !== resolvedPin) verifyVersionLabels(policy, before.versions, after.versions, candidate, controllerChanged);
+  if (controllerChanged && candidate !== resolvedPin) {
     verifyPromotion(policy, before.controller, candidate, promotedController);
   }
   for (const [key, reader] of after.archiveReaders) {

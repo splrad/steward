@@ -1,3 +1,4 @@
+import {consumerController} from './product-controller.mjs';
 import { appendFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -268,7 +269,7 @@ export async function main(env=process.env) {
           const buildWorkflow=JSON.parse(delivery.toString('utf8')).buildWorkflow??defaultBuildWorkflow;
           const workflow=await readSourceFile(get,buildWorkflow,receipt.sourceSha);
           return registerOfficialMergedCycle(await request(null,null,state),state.snapshot,receipt,
-            {config,delivery,workflow,controllerSha:run.head_sha,token,io,readBytes:state.readBytes,admit});
+            {config,delivery,workflow,controllerSha:consumerController(product.id,run.head_sha),token,io,readBytes:state.readBytes,admit});
         }):undefined;
         return cycleStage('EVENT_ROUTE',()=>advanceEvent(event,{registry:[product],
           officialStage,officialMerge,selectedDelivery,

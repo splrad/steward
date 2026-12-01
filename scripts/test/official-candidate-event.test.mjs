@@ -1,3 +1,4 @@
+import {cachedClassification} from '../subscription-model.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -1014,4 +1015,30 @@ test('reads back unknown candidate writes across Runs and preserves manual edits
   assert.equal((await write(controllerSha)).head, recorded.head);
   assert.match(actualPull.body, /人工修订/);
   assert.deepEqual(phases, ['git/refs', 'pulls', 'issues/29/labels']);
+});
+
+test('automatic PR classifications reuse successful decisions and manual reruns replace them only on success',async()=>{
+  const records=[];
+  const checks={
+    listForRef:async query=>({data:{check_runs:records.filter(row=>row.name===query.check_name)}}),
+    create:async row=>{records.push({...row,id:records.length+1,app:{id:4243096}});}
+  };
+  const github={rest:{checks},paginate:async(method,query)=>(await method(query)).data.check_runs};
+  const options={input:'same patch',scope:[1,2],delivery:'12345678-abcd-4321-9876-123456789012',rules:'a'.repeat(40)};
+  let calls=0,decision='internal';
+  const infer=async()=>{calls++;return {text:JSON.stringify({decision,reason:'evidence'})};};
+  const run=async extra=>JSON.parse((await cachedClassification(github,{...options,infer,...extra})).text).decision;
+  assert.equal(await run(),'internal');
+  decision='eligible';
+  assert.equal(await run(),'internal');
+  assert.equal(calls,1);
+  assert.equal(await run({force:true}),'eligible');
+  assert.equal(await run(),'eligible');
+  assert.equal(await run({force:true}),'eligible');
+  await assert.rejects(run({force:true,delivery:'87654321-abcd-4321-9876-123456789012',infer:async()=>({text:'{}'})}),/IMPACT_RESULT/);
+  assert.equal(await run(),'eligible');
+  assert.equal(calls,2);
+  await run({rules:'b'.repeat(40)});
+  await run({input:'changed patch'});
+  assert.equal(calls,4);
 });

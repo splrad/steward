@@ -206,7 +206,7 @@ for(const version of [1,2])test('Pages retains delivery v'+version+' when the de
     path==='.github/delivery.json'?compact:ports.readContent(reader,path,ref)}),/PAGES_RELEASE_STATE/);
 });
 test('wired release mode uses the workflow pin at S even when main and coordinator advanced',async t=>{
-  const f=await fixture(t),yaml=await readFile(new URL('../../templates/release/pages.yml',import.meta.url));
+  const f=await fixture(t),yaml=await readFile(new URL('./fixtures/legacy-pages.yml',import.meta.url));
   const readContent=async(reader,path,ref)=>path==='.github/workflows/pages.yml'?yaml:f.ports.readContent(reader,path,ref);
   const result=await currentPagesSource(f.options,{...f.ports,readContent});
   assert.equal(result.source.sourceSha,S);assert.equal(result.source.ref,'refs/tags/v1.2.3');assert.notEqual(result.source.controllerSha,P);
@@ -217,7 +217,7 @@ test('the workflow builds the reviewed source with Pages disabled and refuses a 
   const f=await fixture(t);
   f.repo.has_pages=false;
   f.release.author.id=301115370;
-  const seed=await readFile(new URL('../../templates/release/pages.yml',import.meta.url),'utf8');
+  const seed=await readFile(new URL('./fixtures/legacy-pages.yml',import.meta.url),'utf8');
   const workflow=YAML.parse(seed);
   // These are the repository-owned fields written by the configuration PR.
   workflow.env.STEWARD_DOCS_UNIT='app';

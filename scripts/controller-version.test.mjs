@@ -1,6 +1,10 @@
+import {readFile} from 'node:fs/promises';
+import YAML from 'yaml';
+import {consumerController,recoveredController,publishedController,verifyProductRollbacks,resolverUse,resolvedPin} from './product-controller.mjs';
+import {pagesDefinition} from './pages-runtime.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {publishPromotedSources,refreshControllerPull} from './governance-promotion.mjs';
+import {publishPromotedSources} from './governance-promotion.mjs';
 import {
   bootstrapControllerVersion, controllerTagPrefix, controllerVersionNumber, latestControllerVersion, publishControllerVersion,
 } from './controller-version.mjs';
@@ -178,47 +182,40 @@ test('version-rule failures leave template publication untouched before its writ
   assert.deepEqual(data.history.at(-1), {ref: ref(2), sha: target});
 });
 
-test('promotion requests one Renovate refresh on an older, untouched controller PR', async () => {
-  const consumer = { id:1187527897, repository:'splrad/LayerScape', pinFile:'.github/workflows/pages.yml' };
-  const head = {ref:'renovate/validated-controller', sha:sha(21), repo:{id:consumer.id}};
-  const pull = {number:9, node_id:'PR', state:'open', draft:false, auto_merge:null, commits:1, user:{id:29139614},
-    head, base:{ref:'main', repo:head.repo}, labels:[]};
-  let latest = pull;
-  let commitAuthor = 29139614;
-  let queue = false;
-  let writes = 0;
-  let labelExists = false;
-  let defaultBranch = 'main';
-  const io = {
-    async graphql() {return {node:{headRefOid:head.sha, isInMergeQueue:queue, autoMergeRequest:null}};},
-    async request(method,path,body) {
-      const ok = value => ({status:200,value});
-      if (path === '/repos/splrad/LayerScape') return ok({id:consumer.id,full_name:consumer.repository,
-        archived:false,disabled:false,default_branch:defaultBranch});
-      if (path.endsWith('/labels/rebase')) return labelExists ? ok({name:'rebase'}) : {status:404};
-      if (path === '/repos/splrad/LayerScape/labels') {
-        assert.equal(method,'POST'); assert.equal(body.name,'rebase'); labelExists=true; return {status:201};
+test('product runs follow promotion, recover attempt one and admit only published rollback revisions',async()=>{
+  const old=sha(70),current=sha(71),repository={id:12,repository:'splrad/product'};
+  assert.equal(consumerController(12,current,[repository]),current);
+  const records=[{...repository,rollbackSha:old}];
+  assert.equal(consumerController(12,current,records),old);
+  assert.equal(consumerController(13,current,records),current);
+  const env={GITHUB_REPOSITORY:'splrad/product',GITHUB_REPOSITORY_ID:'12',GITHUB_RUN_ID:'78'};
+  const receipt={repository:'splrad/product',repositoryId:'12',runId:'78',sha:old};
+  assert.equal(recoveredController(receipt,env),old);
+  assert.throws(()=>recoveredController(receipt,{...env,GITHUB_RUN_ID:'79'}));
+  const refs=old+'\trefs/tags/controller-v70\n';
+  assert(publishedController(refs,old));
+  assert(!publishedController(refs,current));
+  await verifyProductRollbacks(records,async()=>refs,async selected=>selected===old);
+  await assert.rejects(verifyProductRollbacks(records,async()=>refs,async()=>false),/ROLLBACK/);
+  await assert.rejects(verifyProductRollbacks(records,async()=>'',async()=>true),/ROLLBACK/);
+  await assert.rejects(verifyProductRollbacks([repository,repository]),/REGISTRATION/);
+});
+
+test('current seeds resolve one controller and bind product delivery and Pages to its output',async()=>{
+  const seed=async name=>readFile(new URL('../templates/release/'+name+'.yml',import.meta.url));
+  const pages=await seed('pages');
+  assert.equal(pagesDefinition(pages).controllerSha,resolvedPin);
+  for(const bytes of [pages,await seed('steward-release-publish')]) {
+    const workflow=YAML.parse(bytes.toString());
+    assert.equal(workflow.jobs.controller.uses,resolverUse);
+    for(const job of Object.values(workflow.jobs)) {
+      for(const step of job.steps??[])if(step.with?.repository==='splrad/steward') {
+        assert.equal(step.with.ref,resolvedPin);
+        assert([job.needs].flat().includes('controller'));
       }
-      if (path.includes('/pulls?')) return ok([pull]);
-      if (path.includes('/contents/')) return ok({type:'file', encoding:'base64',
-        content:Buffer.from('  STEWARD_CONTROLLER_SHA: ' + sha(20) + ' # controller-v20\n').toString('base64')});
-      if (path.includes('/commits?')) return ok([{sha:head.sha, parents:[{}], author:{id:commitAuthor},commit:{verification:{verified:true}}}]);
-      if (path.endsWith('/pulls/9')) return ok(latest);
-      assert.equal(method,'POST'); assert.equal(path,'/repos/splrad/LayerScape/issues/9/labels');
-      assert.deepEqual(body,{labels:['rebase']}); writes++; pull.labels.push({name:'rebase'}); return ok(pull.labels);
-    },
-  };
-  const run = (tag='controller-v21',guard=async()=>{}) => refreshControllerPull(io,consumer,{tag,sha:sha(Number(tag.slice('controller-v'.length)))},guard);
-  assert.equal(await run('controller-v20'),'NO_REFRESH');
-  assert.equal(await run('controller-v21',async()=>{defaultBranch='trunk';}),'PRESERVED');
-  defaultBranch='main';
-  assert.equal(await run('controller-v21',async()=>{latest={...pull,commits:2};}),'PRESERVED');
-  latest=pull; commitAuthor=111;
-  assert.equal(await run(),'PRESERVED');
-  commitAuthor=29139614; queue=true;
-  assert.equal(await run(),'PRESERVED');
-  queue=false;
-  assert.equal(await run(),'REQUESTED');
-  assert.equal(await run(),'REQUEST_PENDING');
-  assert.equal(writes,1);
+    }
+  }
+  const release=YAML.parse((await seed('steward-release-publish')).toString());
+  assert.equal(release.jobs.delivery.name,'delivery/root');
+  assert(release.jobs.delivery.steps.some(step=>step.id==='upload-github-release'));
 });
