@@ -3,7 +3,7 @@ import {writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import YAML from 'yaml';
-import {consumerController,verifiedPagesCheckout,checkoutProductController,lockProductController,recoveredController,publishedController,verifyProductRollbacks,resolverUse,resolvedPin} from './product-controller.mjs';
+import {consumerController,verifiedPagesCheckout,checkoutProductController,lockProductController,recoveredController,publishedController,supportsProductRuntime,verifyProductRollbacks,resolverUse,resolvedPin} from './product-controller.mjs';
 import {pagesDefinition} from './pages-runtime.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -204,6 +204,16 @@ test('product runs follow promotion, recover attempt one and admit only publishe
   await assert.rejects(verifyProductRollbacks([repository,repository]),/REGISTRATION/);
 });
 
+test('rollback requires a compatible protocol and the release, channel and Pages entry points',async()=>{
+  let version=1,missing='';
+  const git=async args=>args[0]==='show'?JSON.stringify({version}):args.slice(args.indexOf('--')+1).filter(path=>path!==missing).join('\n');
+  assert(await supportsProductRuntime(sha(70),git));
+  missing='packages/runner/dist/index.js';
+  assert.equal(await supportsProductRuntime(sha(70),git),false);
+  missing='';version=2;
+  assert.equal(await supportsProductRuntime(sha(70),git),false);
+});
+
 test('current seeds resolve one controller and bind product delivery and Pages to its output',async()=>{
   const seed=async name=>readFile(new URL('../templates/release/'+name+'.yml',import.meta.url));
   const pages=await seed('pages');
@@ -225,11 +235,15 @@ test('current seeds resolve one controller and bind product delivery and Pages t
 });
 
 test('the product entry selects the new promotion and recovers the previous run across runners',async t=>{
-  let current=sha(70),saved;
+  let current=sha(70),saved,hasProducer=true,loggedId=80;
   const command=(exe,args)=>{
     if(exe==='git' && args[0]==='rev-parse') return current;
     if(exe==='git' && args[0]==='ls-remote') return sha(70)+'\trefs/tags/controller-v70\n';
-    if(exe==='gh' && args[0]==='api') return JSON.stringify({total_count:1,artifacts:[{name:'steward-controller-17',expired:false}]});
+    if(args.at(-1).endsWith('/logs')) return 'timestamp Steward selected controller '+sha(70)+'\ntimestamp Artifact download URL: https://github.com/splrad/LayerScape/actions/runs/17/artifacts/'+loggedId+'\n';
+    if(args.at(-1).includes('/attempts/')) return JSON.stringify({jobs:hasProducer?[{id:71,run_id:17,run_attempt:1,
+      name:'controller / Resolve product controller',conclusion:'success',steps:[{name:'Record selected controller for this run',conclusion:'success'}]}]:[]});
+    if(exe==='gh' && args[0]==='api') return JSON.stringify({total_count:1,artifacts:[{id:80,name:'steward-controller-17',expired:false,
+      workflow_run:{id:17},digest:'sha256:'+'a'.repeat(64)}]});
     assert.equal(args[1],'download');
     writeFileSync(join(args.at(-1),'controller-receipt.json'),saved);
   };
@@ -247,6 +261,12 @@ test('the product entry selects the new promotion and recovers the previous run 
   current=sha(71);
   assert.equal((await runner('18','1')).output,'sha='+current+'\nrecord=true\n');
   assert.equal((await runner('17','2')).output,'sha='+sha(70)+'\nrecord=false\n');
+  hasProducer=false;
+  await assert.rejects(runner('17','2'),/RECEIPT/);
+  hasProducer=true;loggedId=99;
+  await assert.rejects(runner('17','2'),/RECEIPT/);
+  loggedId=80;saved=saved.replace(sha(70),sha(71));
+  await assert.rejects(runner('17','2'),/RECEIPT/);
   assert.equal((await runner('19','1',{GITHUB_ACTOR_ID:'301115370',FROZEN_SHA:sha(70)})).output,first.output);
   await assert.rejects(runner('19','1',{FROZEN_SHA:sha(70)}),/DISPATCH/);
   await assert.rejects(runner('19','1',{GITHUB_ACTOR_ID:'301115370',FROZEN_SHA:sha(22)}),/UNPUBLISHED/);

@@ -1,5 +1,5 @@
 import controllerConsumers from '../config/governance/controller-update-consumers.json' with {type:'json'};
-import {verifyProductRollbacks} from './product-controller.mjs';
+import {supportsProductRuntime,verifyProductRollbacks} from './product-controller.mjs';
 import apiVersion from "../config/github-api.json" with { type: "json" };
 import {readFile,writeFile,appendFile,mkdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
@@ -418,14 +418,14 @@ export async function main(env=process.env,transport=fetch) {
       await stage('journal-prepare',()=>journal.save(epoch(previous,validator)));
       await record({kind:'validator-epoch-prepared',previous,validator});
     });
-    const {verifyCurrent,...adopted}=await stage('validator-promotion',
-      ()=>promoteRequiredWorkflow(io,source.sha,guard,record,{beforeWrite}));
-    await record({kind:'rules-result',...adopted});
     const readVersionRefs=async()=>(await execute('git',['--no-replace-objects','-c','core.hooksPath=',
       '-c','credential.helper=','ls-remote','--tags','--refs','origin',controllerTagPrefix+'*'],
       {env:clean,windowsHide:true,timeout:90000,maxBuffer:8*1024*1024})).stdout;
-    await stage('product-controller-rollbacks',()=>verifyProductRollbacks(controllerConsumers,readVersionRefs,async sha=>
-      Boolean(await get(read,repo+'/contents/scripts/product-controller.mjs?ref='+sha,true))));
+    const readGit=async args=>(await execute('git',['--no-replace-objects',...args],{env:clean,windowsHide:true,timeout:30000})).stdout;
+    await stage('product-controller-rollbacks',()=>verifyProductRollbacks(controllerConsumers,readVersionRefs,sha=>supportsProductRuntime(sha,readGit)));
+    const {verifyCurrent,...adopted}=await stage('validator-promotion',
+      ()=>promoteRequiredWorkflow(io,source.sha,guard,record,{beforeWrite}));
+    await record({kind:'rules-result',...adopted});
     await stage('publish-sources',()=>publishPromotedSources(io,plan,source.sha,appId,verifyCurrent,record,readVersionRefs));
     await withJournal(async journal=>{
       const pending=await stage('journal-read',()=>journal.load());
