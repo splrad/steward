@@ -285,7 +285,8 @@ export async function main(env=process.env) {
             centralInvocation:{runId:run.id,runAttempt:run.run_attempt,controllerSha:run.head_sha,defaultBranch:'main'}})}));
       });
     });
-    const result=await cycleStage('PARTICIPATION',()=>withCycleEventProduct(app,event,processProduct));
+    const result=await coordinatorResult(()=>cycleStage('PARTICIPATION',()=>withCycleEventProduct(app,event,processProduct)),
+      !officialStage && Boolean(env.OFFICIAL_RELEASE_TOKEN),env);
     if(officialStage==='select') {
       const {officialDelivery}=result;
       if(officialDelivery) {
@@ -307,7 +308,7 @@ export async function main(env=process.env) {
     }
     await cycleStage('RESULT_WRITE',async()=>{
       await writeFile('result.json',JSON.stringify({schemaVersion:1,requestKey,producer,event,status:result.status,reason:result.reason??null,
-        cycleId:result.cycleId??null,publishInvoked:result.publishInvoked===true,...(result.draft?{draft:result.draft}:{})})+'\n',{flag:'wx'});
+        cycleId:result.cycleId??null,...(result.blockingCycleId?{blockingCycleId:result.blockingCycleId}:{}),publishInvoked:result.publishInvoked===true,...(result.draft?{draft:result.draft}:{})})+'\n',{flag:'wx'});
       if(result.status==='DRAFT_READY'&&env.GITHUB_STEP_SUMMARY) {
         const {url,tag,sourceSha,runId,attempt,releaseId,assets}=result.draft;
         await appendFile(env.GITHUB_STEP_SUMMARY,[
@@ -379,5 +380,28 @@ export function publicCycleError(error) {
   }
   return isPublicCode(error?.message)?error.message:'CYCLE_EVENT_STOPPED';
 }
-if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
+export async function coordinatorResult(operation, confirmingDraft, env={}) {
+  if(env.OFFICIAL_TOKEN_OUTCOME==='failure') {
+    return {status:'BLOCKED',reason:'OFFICIAL_RELEASE_TOKEN_UNAVAILABLE',publishInvoked:false};
+  }
+  if(env.OFFICIAL_PREFLIGHT_OUTCOME==='failure') {
+    return {status:'BLOCKED',reason:env.OFFICIAL_PREFLIGHT_ERROR||'OFFICIAL_RELEASE_PREFLIGHT_UNAVAILABLE',publishInvoked:false};
+  }
+  try { return await operation(); }
+  catch(error) {
+    if(!confirmingDraft) throw error;
+    return {status:'BLOCKED',reason:publicCycleError(error),publishInvoked:false};
+  }
+}
+
+export function checkDraftDelivery(result, selected) {
+  if(result.reason==='PUBLICATION_WRITE_UNRECONCILED' || selected && result.status!=='DRAFT_READY' && !(result.status==='OBSERVED' && result.reason==='FORMAL_RELEASES_VERIFIED')) {
+    throw Error('发行草稿附件尚未确认就绪。'+(result.reason??result.status)
+      +(result.blockingCycleId?'，待核对的发行周期 '+result.blockingCycleId:''));
+  }
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.argv[2]==='check-draft') {
+  checkDraftDelivery(JSON.parse(await readFile('result.json','utf8')),process.env.DELIVERY_SELECTED==='true');
+} else if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
   cycleStage('ENTRY',()=>main()).catch(error=>{console.error(publicCycleError(error));process.exitCode=1;});

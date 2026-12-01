@@ -403,6 +403,7 @@ test('native single-root extraction preserves every byte of rich notes and exclu
     assert.doesNotMatch(section.body, /候选文件差异|技术变更记录|产品文件差异/);
     assert.equal(PullRequestBody.parse(expected.replace(/\n/g, '\r\n'), {error() {}, warn() {}}).releaseData[0].notes, nativeDraftBody(section.version, section.body));
   }
+  assert.equal(officialNotes(upstreamBody.slice(upstreamBody.indexOf('---'))).version, '1.1.0');
   const section = officialNotes(render()).body;
   const avatar = parseFragment(section).childNodes.find(node => node.nodeName === 'a');
   assert.equal(avatar?.attrs.find(attr => attr.name === 'href')?.value, person.profileUrl);
@@ -415,11 +416,16 @@ test('native single-root extraction preserves every byte of rich notes and exclu
   assert.doesNotMatch(section, / · .42./);
   const page = render();
   const notice = '请审阅下方版本说明。确认后合并，本次合并将启动该版本的正式构建。';
-  assert.ok(page.startsWith('> **审阅提示**\n>\n> ' + notice + '\n>\n> 如需修改，请编辑下方版本标题后的发行说明。\n\n## fixture v1.1.0'));
-  assert.match(page, /## fixture v1\.1\.0\n\n<!-- release-please\n---\n## 1\.1\.0\n-->/);
-  const headings = unified().use(remarkParse).parse(page).children.filter(node => node.type === 'heading');
-  assert.equal(headings[0].children[0].value, 'fixture v1.1.0');
-  assert.ok(!headings.some(node => node.children[0].value === '1.1.0'));
+  assert.ok(page.startsWith('> **审阅提示**\n>\n> ' + notice + '\n>\n> 如需修改，请直接编辑下方发行说明。\n\n'));
+  const markdown = unified().use(remarkParse);
+  const headings = text => markdown.parse(text).children.filter(node => node.type === 'heading').map(node => node.children[0].value);
+  assert.deepEqual(headings(page), headings(section));
+  const native = PullRequestBody.parse(page).releaseData[0].notes;
+  const [version, marker] = markdown.parse(native).children;
+  assert.equal(version.children[0].value, '1.1.0');
+  assert.equal(marker.type, 'definition');
+  assert.ok(!section.includes('steward-release-please'));
+  assert.ok(!section.split('\n').includes('-->'));
   const info = page.slice(page.lastIndexOf('\n---\n') + '\n---\n\n'.length);
   assert.deepEqual(info.split('\n'), [
     '> <details>', '> <summary><strong>PR 信息（仅供审阅）</strong></summary>', '>',
@@ -872,7 +878,7 @@ test('C1 permits the versioned Release page and stops unverified asset links any
 
 test('checks the configured display title before writing a new or restored draft', async () => {
   const failWrite = () => assert.fail('unexpected candidate write');
-  const badBody = expectedBody.replace('## fixture v1.1.0', '## other v1.1.0');
+  const badBody = expectedBody.replace('release-please: fixture v1.1.0', 'release-please: other v1.1.0');
   assert.notEqual(badBody, expectedBody);
   for (const branch of [null, {head, sourceSha}]) {
     const round = {source, draft:{body:badBody}, branch, pull:null};
@@ -884,7 +890,7 @@ test('checks the configured display title before writing a new or restored draft
 
   const noV = {...settings, 'include-v-in-tag':false};
   const legacy = upstreamBody + '\n\n' + officialRoundMarker(roundId);
-  for (const body of [expectedBody.replace('## fixture v1.1.0', '## fixture 1.1.0'), legacy]) {
+  for (const body of [expectedBody.replace('release-please: fixture v1.1.0', 'release-please: fixture 1.1.0'), legacy]) {
     const round = {source, draft:{body}, branch:null, pull:null};
     const admit = () => { throw Error('preflight passed'); };
     await assert.rejects(writeOfficialCandidate({roundId, round, product, sourceSha, configuration:noV,
@@ -894,7 +900,7 @@ test('checks the configured display title before writing a new or restored draft
 
 test('a changed title on an existing current-round PR blocks labels and can be corrected on retry', async () => {
   const round = {source, draft:{body:expectedBody}, branch:{head, sourceSha}, pull:null};
-  const pull = {...pr, labels:[], body:expectedBody.replace('## fixture v1.1.0', '## other v1.1.0')};
+  const pull = {...pr, labels:[], body:expectedBody.replace('release-please: fixture v1.1.0', 'release-please: other v1.1.0')};
   const writes = [];
   const get = async path => {
     if (path === 'git/ref/heads/main') return {ref:'refs/heads/main', object:{type:'commit', sha:sourceSha}};
