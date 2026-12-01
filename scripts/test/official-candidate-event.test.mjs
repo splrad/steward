@@ -424,7 +424,8 @@ test('native single-root extraction preserves every byte of rich notes and exclu
   const [version, marker] = markdown.parse(native).children;
   assert.equal(version.children[0].value, '1.1.0');
   assert.equal(marker.type, 'definition');
-  assert.doesNotMatch(section, /steward-release-please|^-->$/m);
+  assert.ok(!section.includes('steward-release-please'));
+  assert.ok(!section.split('\n').includes('-->'));
   const info = page.slice(page.lastIndexOf('\n---\n') + '\n---\n\n'.length);
   assert.deepEqual(info.split('\n'), [
     '> <details>', '> <summary><strong>PR 信息（仅供审阅）</strong></summary>', '>',
