@@ -1,4 +1,5 @@
 import apiVersion from "../config/github-api.json" with { type: "json" };
+import { sanitizedFailure } from './workflow-diagnostic.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile, readFile, mkdir, lstat, readdir, realpath, open } from 'node:fs/promises';
@@ -528,9 +529,16 @@ export async function writeReleaseRecords(input,{token,beforePush}={}) {
           '-c','credential.helper=','-c','diff.external=','-c','commit.gpgsign=false','-c','core.longpaths=true','-c','protocol.allow=never','-c',local?'protocol.file.allow=always':'protocol.https.allow=always',...args],
           {cwd:directory,env,encoding:'buffer',maxBuffer:16*1024*1024,timeout:30_000,windowsHide:true});
         return {code:0,bytes:result.stdout};
-      } catch(error) { return {code:Number.isInteger(error.code)?error.code:null,bytes:Buffer.alloc(0)}; }
+      } catch(error) {
+        const failure=sanitizedFailure(`RELEASE_RECORD: Git operation unavailable (${args[0]})`,error,'git-'+args[0]);
+        return {code:Number.isInteger(error.code)?error.code:null,bytes:Buffer.alloc(0),failure};
+      }
     };
-    const required=async(...args)=>{const result=await git(...args);if(result.code!==0)fail(`Git operation unavailable (${args[0]})`);return result.bytes;};
+    const required=async(...args)=>{
+      const result=await git(...args);
+      if(result.code!==0)throw result.failure;
+      return result.bytes;
+    };
     const config=gitConfig(request);
     if(fresh) {
       await required('-c','init.templateDir=','init','--initial-branch=steward-record-write');
@@ -728,7 +736,7 @@ export async function writeReleaseRecords(input,{token,beforePush}={}) {
   } catch(error) {
     if(error instanceof Error && (/^RELEASE_RECORD:/.test(error.message) ||
       ['RELEASE_REPOSITORY_PAUSED','RELEASE_PAUSE_POLICY_UNAVAILABLE'].includes(error.message)))throw error;
-    throw new Error('RELEASE_RECORD: validation or local operation failed');
+    throw sanitizedFailure('RELEASE_RECORD: validation or local operation failed',error,'validate-state-write');
   } finally {
     busy.delete(directory);
     if(home)await rm(home,{recursive:true,force:true});
@@ -1117,7 +1125,7 @@ export async function publishNativeCycle(request,{token,io=nativeEvidenceTranspo
 export async function assertReleaseWriterProtection(repository,branch,io,{token,fetcher=fetch,readCentralMaintenanceRules}={}) {
   const build=/^steward\/build\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch)&&!branch.includes('..');
   if(!build&&branch!=='steward/release-state')fail('writer protection target');
-  const native=async path=>{const response=await io.request('GET',`/repos/${repository}${path?'/'+path:''}`);if(response.status!==200)fail('writer protection read unavailable');return JSON.parse(Buffer.from(response.bytes).toString('utf8'));};
+  const native=async path=>{const response=await io.request('GET',`/repos/${repository}${path?'/'+path:''}`);if(response.status!==200)throw Object.assign(new Error('RELEASE_RECORD: writer protection read unavailable'),{status:response.status});return JSON.parse(Buffer.from(response.bytes).toString('utf8'));};
   const rules=[];
   for(let page=1;;page++) {
     if(page>10000)fail('writer protection pagination');
