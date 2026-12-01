@@ -25,7 +25,9 @@ export const officialRef = (ref, base) => ref === 'release-please--branches--' +
 
 // Release Please requires a numeric first heading inside its native separators.
 const nativeComment = '<!-- release-please';
-export const nativeDraftBody = (version, body) => '## ' + version + '\n-->\n\n' + body;
+// This reference definition closes the PR comment and is invisible in native draft Markdown.
+export const nativeDraftBody = (version, body) => '## ' + version + '\n[steward-release-please]: #-->\n\n' + body;
+export const priorNativeDraftBody = (version, body) => '## ' + version + '\n-->\n\n' + body;
 export const legacyVersionHeading = /^#{2,} \[?\d+\.\d+\.\d+/;
 export const officialReleaseTitle = (repository, tag) => repository.split('/')[1] + ' ' + tag;
 
@@ -47,14 +49,16 @@ export function officialNotes(body) {
   const version = data[0].version.toString();
   let notes = content;
   let releaseTitle;
-  if (lines[first - 1] === nativeComment) {
-    const prefix = nativeDraftBody(version, '');
-    requireCandidate(content.startsWith(prefix) && /^## [A-Za-z0-9_.-]+ \S+$/.test(lines[first - 3] ?? ''), 'BODY_PARSE');
-    releaseTitle = lines[first - 3].slice(3);
+  const marker = lines[first - 1] ?? '';
+  const prior = marker === nativeComment;
+  if (prior || marker.startsWith(nativeComment + ': ')) {
+    const prefix = (prior ? priorNativeDraftBody : nativeDraftBody)(version, '');
+    releaseTitle = prior ? /^## (.+)$/.exec(lines[first - 3] ?? '')?.[1] : marker.slice(nativeComment.length + 2);
+    requireCandidate(content.startsWith(prefix) && /^[A-Za-z0-9_.-]+ \S+$/.test(releaseTitle ?? ''), 'BODY_PARSE');
     notes = content.slice(prefix.length);
     requireCandidate(notes.trim() && !legacyVersionHeading.test(notes), 'BODY_PARSE');
   } else {
-    requireCandidate(!content.startsWith(nativeDraftBody(version, '')), 'BODY_PARSE');
+    requireCandidate(!content.startsWith(nativeDraftBody(version, '')) && !content.startsWith(priorNativeDraftBody(version, '')), 'BODY_PARSE');
   }
   return { version, body: notes, bodyDigest: bodyDigest(notes), ...(releaseTitle && { releaseTitle }) };
 }
@@ -72,7 +76,7 @@ export function renderOfficialHomepage({ upstreamBody, repository, tag, template
   const nativeBody = nativeDraftBody(upstream.version, notesBody);
   const buildNotice = '请审阅下方版本说明。确认后合并，本次合并将启动该版本的正式构建。';
   const review = ['> **审阅提示**', '> ' + buildNotice,
-    '> 如需修改，请编辑下方版本标题后的发行说明。'].join('\n>\n');
+    '> 如需修改，请直接编辑下方发行说明。'].join('\n>\n');
   const record = creationLink ?? sourceLink;
   const recordContext = creationLink ? '创建 PR 时的变更记录' : '本轮候选变更记录';
   const recordLink = recordContext + ' · [' + record.label + '](<' + record.url + '>)';
@@ -81,7 +85,7 @@ export function renderOfficialHomepage({ upstreamBody, repository, tag, template
     header !== buildNotice ? header : '', footer, files, recordLink, '</details>']
     .filter(Boolean).join('\n\n').split('\n').map(line => line ? '> ' + line : '>').join('\n');
   // The HTML comment hides only the native version header in the PR preview.
-  const result = [review, '## ' + releaseTitle, nativeComment + '\n---\n' + nativeBody, '---', info, officialRoundMarker(roundId)].join('\n\n');
+  const result = [review, nativeComment + ': ' + releaseTitle + '\n---\n' + nativeBody, '---', info, officialRoundMarker(roundId)].join('\n\n');
   requireCandidate(fitsOfficialEvent(result), 'BODY_LIMIT');
   const readback = officialNotes(result);
   requireCandidate(readback.body === notesBody && readback.releaseTitle === releaseTitle && readback.version === upstream.version, 'RENDER_PARSE');

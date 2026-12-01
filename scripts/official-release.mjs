@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { EvidenceReadError, NativeEvidenceReader, nativeEvidenceTransport, nativeGhCommand } from '../packages/runner/dist/index.js';
-import { legacyVersionHeading, nativeDraftBody, officialNotes, officialReleaseTitle, officialRef, officialRootSettings, verifyOfficialPull } from './official-release-candidate.mjs';
+import { legacyVersionHeading, nativeDraftBody, priorNativeDraftBody, officialNotes, officialReleaseTitle, officialRef, officialRootSettings, verifyOfficialPull } from './official-release-candidate.mjs';
 
 const pending = 'autorelease: pending';
 const tagged = 'autorelease: tagged';
@@ -156,7 +156,7 @@ async function releaseInventory(approval, facts, reader) {
     release = await reader.json(`releases/${matches[0].id}`);
     const legacy = legacyVersionHeading.test(facts.body);
     // Old approved notes include their native version heading. New approvals hash only the public text.
-    needsPresentation = !legacy && release.body === nativeDraftBody(approval.version, facts.body) &&
+    needsPresentation = !legacy && [nativeDraftBody, priorNativeDraftBody].some(format => release.body === format(approval.version, facts.body)) &&
       [approval.version, 'v' + approval.version].includes(release.name);
     requireFact(needsPresentation || release.body === facts.body &&
       (legacy || release.name === officialReleaseTitle(approval.repository, approval.tag)), 'DRAFT_IDENTITY');
@@ -289,7 +289,7 @@ export async function reconcileOfficialLifecycle(read, removePending, addTagged,
   return facts;
 }
 
-export async function finishOfficialAction(approval, token, previous, output, dependencies = {}) {
+async function presentOfficialDraft(approval, token, previous, output, dependencies = {}) {
   requireFact(previous, 'PREFLIGHT_REQUIRED');
   const reader = dependencies.reader ?? await scopedReader(approval, token);
   const command = dependencies.command ?? nativeGhCommand;
@@ -324,8 +324,14 @@ export async function finishOfficialAction(approval, token, previous, output, de
     requireFact(!checked.needsPresentation && checked.releaseId === draft.releaseId, 'DRAFT_IDENTITY');
     return checked;
   };
-  const path = `repos/${approval.repository}/issues/${approval.prNumber}/labels`;
   const presented = draft.needsPresentation ? await readPresented() : draft;
+  return { presented, readPresented };
+}
+
+export async function finishOfficialAction(approval, token, previous, output, dependencies = {}) {
+  const { presented, readPresented } = await presentOfficialDraft(approval, token, previous, output, dependencies);
+  const command = dependencies.command ?? nativeGhCommand;
+  const path = `repos/${approval.repository}/issues/${approval.prNumber}/labels`;
   const facts=await reconcileOfficialLifecycle(readPresented,
     ()=>command(['api','--method','DELETE',`${path}/${encodeURIComponent(pending)}`], token),
     ()=>command(['api','--method','POST',path,'-f',`labels[]=${tagged}`], token), presented);
@@ -334,10 +340,17 @@ export async function finishOfficialAction(approval, token, previous, output, de
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const { approval, stateHead, scopeDigest } = JSON.parse(await readFile('official-release-plan.json', 'utf8'));
-    const facts = await prepareOfficialAction(approval, process.env.OFFICIAL_RELEASE_TOKEN, stateHead, scopeDigest);
-    await writeFile('official-release-preflight.json', JSON.stringify({ approval, facts }) + '\n', { flag: 'wx' });
-    await appendFile(process.env.GITHUB_OUTPUT, `create=${facts.releaseId === null}\n`);
+    if (process.argv[2] === 'present') {
+      const { approval, facts } = JSON.parse(await readFile('official-release-preflight.json', 'utf8'));
+      await presentOfficialDraft(approval, process.env.OFFICIAL_RELEASE_TOKEN, facts, {
+        id: process.env.OFFICIAL_RELEASE_ACTION_ID, tag: process.env.OFFICIAL_RELEASE_ACTION_TAG, sha: process.env.OFFICIAL_RELEASE_ACTION_SHA,
+      });
+    } else {
+      const { approval, stateHead, scopeDigest } = JSON.parse(await readFile('official-release-plan.json', 'utf8'));
+      const facts = await prepareOfficialAction(approval, process.env.OFFICIAL_RELEASE_TOKEN, stateHead, scopeDigest);
+      await writeFile('official-release-preflight.json', JSON.stringify({ approval, facts }) + '\n', { flag: 'wx' });
+      await appendFile(process.env.GITHUB_OUTPUT, `create=${facts.releaseId === null}\n`);
+    }
   } catch (error) {
     console.error(/^OFFICIAL_RELEASE_[A-Z_]+$/.test(error?.message)||c4ScopeError.test(error?.message) ? error.message : 'OFFICIAL_RELEASE_PREFLIGHT_UNAVAILABLE');
     process.exitCode = 1;

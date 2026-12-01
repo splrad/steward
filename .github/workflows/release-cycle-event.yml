@@ -131,6 +131,15 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-pull-request: true
+      - name: Apply the reviewed notes to the verified draft
+        id: official_presentation
+        if: ${{ steps.official_preflight.outcome == 'success' }}
+        env:
+          OFFICIAL_RELEASE_TOKEN: ${{ steps.official_token.outputs.token }}
+          OFFICIAL_RELEASE_ACTION_ID: ${{ steps.official_draft.outputs.id }}
+          OFFICIAL_RELEASE_ACTION_TAG: ${{ steps.official_draft.outputs.tag_name }}
+          OFFICIAL_RELEASE_ACTION_SHA: ${{ steps.official_draft.outputs.sha }}
+        run: node scripts/official-release.mjs present
       - name: business-release-coordinator
         env:
           STEWARD_CENTRAL_TOKEN: ${{ github.token }}
