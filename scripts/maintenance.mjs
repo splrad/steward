@@ -14,6 +14,7 @@ const policyRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const check=(value,code)=>{if(!value)throw workflowError('MAINTENANCE_'+code);};
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const definiteRejections=new Set([400,401,403,404,422,429]);
 const positive=value=>Number.isSafeInteger(value)&&value>0;
 const sha=value=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value);
 const utc=value=>{check(typeof value==='string'&&/(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value)),'TIME');return new Date(value).toISOString();};
@@ -106,7 +107,7 @@ async function prepareMaintenanceRun({reader,workflow,definition,branch,runId,st
   // A missing receipt (including old records) or a server error cannot prove rejection.
   const previous=record.requests.findLast(request=>request.fromAttempt===run.run_attempt);
   if(previous) {
-    const rejected=[400,401,403,404,422,429].includes(previous.responseStatus);
+    const rejected=definiteRejections.has(previous.responseStatus);
     const sameReceiver=previous.coordinatorRunId===coordinator.runId;
     if(!rejected || (sameReceiver && previous.coordinatorRunAttempt===coordinator.runAttempt) || (expectedRun && !sameReceiver)) {
       return {status:'UNKNOWN',stage:'reconcile-prior-request',reason:previous.responseStatus===null?'NO_RECEIPT':'HTTP_'+previous.responseStatus};
@@ -162,11 +163,11 @@ export async function recoverMaintenanceRun(options) {
   catch(error) { sendFailure=diagnostic(error,'send-rerun'); console.warn(JSON.stringify(sendFailure)); }
   const responseRecord=structuredClone(claim);responseRecord.requests.at(-1).responseStatus=response?.status??null;responseRecord.observedAt=new Date(now()).toISOString();
   await atStep('save-rerun-receipt',()=>store.save(responseRecord,claim));
-  // GitHub may acknowledge a rerun before the next attempt becomes visible.
-  const delays=expectedRun&&response?.status===201?[0,2000,4000,8000]:[0];
+  // An accepted request can become visible after either a 201 or a lost response.
+  const delays=expectedRun&&!definiteRejections.has(response?.status)?[0,2000,4000,8000]:[0];
   for(const delay of delays) {
     if(delay)await wait(delay);
-    const observed=await atStep('read-source-run',()=>reader.json(`actions/runs/${runId}`));source(observed,workflow,definition,branch);
+    const observed=await atStep('confirm-rerun',()=>reader.json(`actions/runs/${runId}`));source(observed,workflow,definition,branch);
     check(same(identity(observed),identity(run))&&observed.run_attempt>=run.run_attempt,'RERUN_SOURCE');
     if(observed.run_attempt>run.run_attempt)return {status:'ACCEPTED'};
   }

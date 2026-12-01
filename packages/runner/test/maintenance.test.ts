@@ -17,6 +17,7 @@ async function fixture(file='quality-language-summary.yml') {
   const definition=await api.maintenanceDefinition(file),workflow={id:5,path:'.github/workflows/'+file,state:'active'};
   const run:any={id:12,run_attempt:1,workflow_id:5,path:workflow.path,repository:{id:1296724484},head_repository:{id:1296724484},head_sha:S,head_branch:'main',event:file==='sync-managed.yml'?'repository_dispatch':file==='quality-language-summary.yml'?'workflow_dispatch':'schedule',created_at:'2026-10-30T00:00:00Z',updated_at:'2026-10-30T00:01:00Z',status:'completed',conclusion:'failure'};
   const f:any={definition,workflow,run,jobs:Object.entries(definition.names).map(([key,name],i)=>job(i+1,key==='update'?'update (0)':name as string,1,key==='automation-health'?'success':'failure')),calls:[],records:new Map(),saves:0,mode:'accepted'};
+  f.wait=async()=>{};
   f.io={request:async(method:string,path:string)=>{
     f.calls.push([method,path]);
     if(method==='POST') {
@@ -221,8 +222,9 @@ it('binds the native event identity and closes a successful recovery once',async
   expect((await execute(structuredClone(f.run))).status).toBe('SATISFIED');
   expect(f.saves).toBe(saves);expect(f.posts()).toHaveLength(1);
 });
-it.each([true,false])('reads back delayed 201 without another POST (visible=%s)',async visible=>{
-  const f=await fixture();f.mode='delayed';
+it.each([['delayed',true],['delayed',false],['unknown',true],['unknown',false]] as const)(
+  'reads back a %s response without another POST (visible=%s)',async(mode,visible)=>{
+  const f=await fixture();f.mode=mode;
   const expectedRun=structuredClone(f.run),delays:number[]=[];
   const execute=()=>api.recoverMaintenanceRun({...f,reader:new NativeEvidenceReader(f.io,'splrad/steward'),branch:'main',
     runId:12,coordinator,now,expectedRun,wait:async(ms:number)=>{
