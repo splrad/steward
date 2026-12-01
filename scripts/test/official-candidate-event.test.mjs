@@ -18,7 +18,13 @@ import { bodyDigest, computeOfficialCandidate, draftOfficialCandidate, officialC
   nativeDraftBody, officialNotes, officialRoundMarker, readProductMaintainer, renderOfficialHomepage, validateOfficialMergeEvent, verifyOfficialMerge } from '../official-release-candidate.mjs';
 import { candidateDiagnostic, candidateEvent, officialCandidateRoute, prepareOfficialCandidate } from '../official-candidate-event.mjs';
 import { compatibleExistingCandidate, writeOfficialCandidate } from '../official-candidate-write.mjs';
-import { classifyPull, impactTarget } from '../pr-release-impact.mjs';
+import { classifyPull, impactTarget, manualClassificationDelivery } from '../pr-release-impact.mjs';
+
+test('manual rejudgments keep their delivery on runner retries and change it on a separate dispatch',()=>{
+  assert.equal(manualClassificationDelivery('46634463787'),'00000000-0000-8000-8000-000adba1722b');
+  assert.notEqual(manualClassificationDelivery('46634463787'),manualClassificationDelivery('46634463788'));
+  assert.throws(()=>manualClassificationDelivery(''));
+});
 
 const sourceSha = 'a'.repeat(40), head = 'b'.repeat(40), controllerSha = 'c'.repeat(40), previousSha = 'd'.repeat(40);
 const product = { id: 17, name: 'splrad/fixture', defaultBranch: 'main' }, authorId = 301115370;

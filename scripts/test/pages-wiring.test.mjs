@@ -91,6 +91,17 @@ test('product Pages maintenance reads the promotion and registry with the separa
   assert.equal(f.calls.find(call=>call.method==='POST')?.body.inputs.controller_sha,pin);
 });
 
+test('an existing Pages dispatch keeps its original controller across a promotion before its first recovery',async()=>{
+  const f=fixture();
+  f.state.workflowBytes=await readFile(new URL('../../templates/release/pages.yml',import.meta.url));
+  f.state.runs=[{...f.run,event:'workflow_dispatch',display_title:pagesRunName(f.source)}];
+  f.store.dispatchController=async(workflowId,digest)=>{
+    assert.equal(workflowId,5);assert.equal(digest,f.source.inputDigest);return pin;
+  };
+  assert.equal((await f.service(completedRun)).status,'ACCEPTED');
+  assert.deepEqual(f.calls.filter(call=>call.method==='POST').map(call=>call.path),['/repos/fixture/product/actions/runs/12/rerun']);
+});
+
 test('public maintenance requires the approved mode and release unit before dispatch or rerun',async()=>{
   for(const [mode,unit,selected,selectedUnit,status] of [
     ['default-branch','','release','maps','SOURCE_MODE_CONFLICT'],

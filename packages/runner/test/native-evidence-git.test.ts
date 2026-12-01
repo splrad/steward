@@ -300,6 +300,11 @@ it('binds a product-selected controller receipt to the immutable workflow, run a
   const f=evidenceFixture(), repo=f.context.repository, sha=f.context.cycle.controllerSha;
   const selector='.github/workflows/product-controller.yml';
   const receipt={repository:repo,repositoryId:String(f.context.repositoryId),runId:'100',sha};
+  const originalJob=f.jobs.get(1)![0];
+  const producer={...originalJob,id:811,name:'controller / Resolve product controller',conclusion:'success',
+    steps:[{...originalJob.steps[0],name:'Record selected controller for this run',conclusion:'success'}]};
+  f.jobs.get(1)!.push(producer);
+  let loggedId=800;
   const bootstrap='jobs:\n  resolve:\n    steps:\n      - uses: actions/checkout@'+'d'.repeat(40)+'\n        with: {repository: splrad/steward, ref: steward/validated-controller}';
   const workflow=JSON.stringify({jobs:{
     controller:{uses:'$/'+selector,with:{frozen_sha:'${{ inputs.controller_sha }}'}},
@@ -317,11 +322,16 @@ it('binds a product-selected controller receipt to the immutable workflow, run a
       id:800,name:'steward-controller-100',expired:false,workflow_run:{id:100,head_sha:f.context.cycle.sourceSha},
       size_in_bytes:zip.length,digest:'sha256:'+digest(zip)}]});
     if(path.endsWith('/artifacts/800/zip'))return {...f.response(''),bytes:zip};
+    if(path.endsWith('/jobs/811/logs'))return f.response('timestamp Steward selected controller '+sha+'\ntimestamp Artifact download URL: https://github.com/'+repo+'/actions/runs/100/artifacts/'+loggedId+'\n');
     return f.io.request(...args);
   }};
   const observed=await inspectNativeCycle(f.context,[],io,NOW);
   expect(observed.archives[0]?.executorControllerSha).toBe(sha);
   expect(observed.archives[0]?.sourceBlobs.map(item=>item.path)).toContain(selector);
   receipt.runId='101';
+  expect((await inspectNativeCycle(f.context,[],io,NOW)).archives).toHaveLength(0);
+  receipt.runId='100';loggedId=801;
+  expect((await inspectNativeCycle(f.context,[],io,NOW)).archives).toHaveLength(0);
+  loggedId=800;f.jobs.get(1)!.pop();
   expect((await inspectNativeCycle(f.context,[],io,NOW)).archives).toHaveLength(0);
 });

@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { appendFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -156,6 +156,12 @@ export function impactLane(key, target) {
   return createHmac('sha256',key).update(JSON.stringify(['classification',target.repositoryId,target.number])).digest('hex');
 }
 
+export function manualClassificationDelivery(runId) {
+  if (!/^[1-9][0-9]*$/.test(runId) || !Number.isSafeInteger(Number(runId))) throw Error('IMPACT_DISPATCH');
+  const id=BigInt(runId).toString(16).padStart(15,'0');
+  return '00000000-0000-8000-8'+id.slice(0,3)+'-'+id.slice(3);
+}
+
 async function main(env) {
   const {sender, inputs} = JSON.parse(await readFile(env.GITHUB_EVENT_PATH,'utf8'));
   const manual = /^steward-pr-([1-9][0-9]*)(?:@([a-f0-9]{40}))?$/.exec(inputs?.delivery ?? '');
@@ -171,7 +177,7 @@ async function main(env) {
     if (!record) return;
     force ||= record.force === true;
     target = await freshTarget(app,record);
-    delivery = record.delivery ?? randomUUID();
+    delivery = manual ? manualClassificationDelivery(env.GITHUB_RUN_ID) : record.delivery;
   } else {
     delivery = classificationLocator(inputs).delivery;
     target = impactTarget(await app.readPullDelivery(delivery));

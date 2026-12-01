@@ -309,6 +309,27 @@ function verifyPlatformLimit(repository:string,run:NativeRun,platform:NonNullabl
     &&page.sourceUrl===`https://github.com/${repository}/actions/runs/${run.id}`&&hash(page.body)===page.digest
     &&nativeRerunLimitAnnotation(page.body,repository,run.id),'platform limit annotation');
 }
+export async function recordedProductController(reader:NativeEvidenceReader, run:Pick<NativeRun,'id'|'runAttempt'|'repositoryId'|'headSha'>) {
+  const name='steward-controller-'+run.id;
+  const inventory=await reader.json('actions/runs/'+run.id+'/artifacts?name='+name);
+  const attempts=await reader.jobAttempts(run.id,run.runAttempt);
+  const producers=attempts.flatMap(attempt=>attempt.jobs).filter(job=>job.name==='controller / Resolve product controller'
+    &&job.conclusion==='success'&&job.steps.some(step=>step.name==='Record selected controller for this run'&&step.conclusion==='success'));
+  if(inventory.total_count===0 && producers.length===0)return null;
+  const artifact=inventory.artifacts?.[0];
+  check(producers.length===1 && producers[0]!.headSha===run.headSha && inventory.total_count===1 && artifact?.name===name && !artifact.expired && positive(artifact.id)
+    && artifact.workflow_run?.id===run.id && artifact.workflow_run?.head_sha===run.headSha,'controller receipt producer');
+  const bytes=(await reader.response('actions/artifacts/'+artifact.id+'/zip',64*1024)).bytes;
+  check(artifact.size_in_bytes===bytes.length && artifact.digest==='sha256:'+hash(bytes),'controller receipt digest');
+  const receipt=await artifactJson(bytes,'controller-receipt.json') as Record<string,unknown>;
+  check(receipt?.repository===reader.repository && receipt.repositoryId===String(run.repositoryId) && receipt.runId===String(run.id)
+    && typeof receipt.sha==='string' && /^[a-f0-9]{40}$/.test(receipt.sha),'controller receipt identity');
+  const log=(await reader.response('actions/jobs/'+producers[0]!.id+'/logs',1024*1024)).bytes;
+  const lines=new TextDecoder().decode(log).split(/\r?\n/);
+  const url='Artifact download URL: https://github.com/'+reader.repository+'/actions/runs/'+run.id+'/artifacts/'+artifact.id;
+  check(lines.some(line=>line.endsWith(' '+url))&&lines.some(line=>line.endsWith(' Steward selected controller '+receipt.sha)),'controller job record');
+  return receipt.sha as string;
+}
 async function workflowSource(reader: NativeEvidenceReader, run: NativeRun, context: EvidenceContext) {
   const workflow = await reader.json(`actions/workflows/${run.workflowId}`);
   check(workflow.id === run.workflowId && workflow.path === run.path, 'workflow identity');
@@ -335,16 +356,7 @@ async function workflowSource(reader: NativeEvidenceReader, run: NativeRun, cont
       if(path===selectorPath && step.with.ref==='steward/validated-controller') continue;
       if(selected && step.with.ref==='${{ needs.controller.outputs.sha }}' && [job.needs].flat().includes('controller')) {
         if(!receiptVerified) {
-          const name='steward-controller-'+run.id;
-          const inventory=await reader.json('actions/runs/'+run.id+'/artifacts?name='+name);
-          const artifact=inventory.artifacts?.[0];
-          check(inventory.total_count===1 && artifact?.name===name && !artifact.expired && Number.isSafeInteger(artifact.id)
-            && artifact.workflow_run?.id===run.id && artifact.workflow_run?.head_sha===run.headSha,'controller receipt producer');
-          const bytes=(await reader.response('actions/artifacts/'+artifact.id+'/zip',64*1024)).bytes;
-          check(artifact.size_in_bytes===bytes.length && artifact.digest==='sha256:'+hash(bytes),'controller receipt digest');
-          const receipt=await artifactJson(bytes,'controller-receipt.json') as Record<string,unknown>;
-          check(receipt?.repository===context.repository && receipt.repositoryId===String(context.repositoryId) &&
-            receipt.runId===String(run.id) && receipt.sha===context.cycle.controllerSha,'controller receipt identity');
+          check(await recordedProductController(reader,run)===context.cycle.controllerSha,'controller receipt identity');
           controllers.add(context.cycle.controllerSha);
           receiptVerified=true;
         }
