@@ -352,7 +352,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       await appendFile(process.env.GITHUB_OUTPUT, `create=${facts.releaseId === null}\n`);
     }
   } catch (error) {
-    console.error(/^OFFICIAL_RELEASE_[A-Z_]+$/.test(error?.message)||c4ScopeError.test(error?.message) ? error.message : 'OFFICIAL_RELEASE_PREFLIGHT_UNAVAILABLE');
+    const diagnostic=/^OFFICIAL_RELEASE_[A-Z_]+$/.test(error?.message)||c4ScopeError.test(error?.message) ? error.message : 'OFFICIAL_RELEASE_PREFLIGHT_UNAVAILABLE';
+    console.error(diagnostic);
+    if(process.argv[2]!=='present' && process.env.GITHUB_OUTPUT)await appendFile(process.env.GITHUB_OUTPUT,'error='+diagnostic+'\n');
     process.exitCode = 1;
   }
 }

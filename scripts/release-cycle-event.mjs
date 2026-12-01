@@ -286,7 +286,7 @@ export async function main(env=process.env) {
       });
     });
     const result=await coordinatorResult(()=>cycleStage('PARTICIPATION',()=>withCycleEventProduct(app,event,processProduct)),
-      !officialStage && Boolean(env.OFFICIAL_RELEASE_TOKEN));
+      !officialStage && Boolean(env.OFFICIAL_RELEASE_TOKEN),env);
     if(officialStage==='select') {
       const {officialDelivery}=result;
       if(officialDelivery) {
@@ -380,7 +380,10 @@ export function publicCycleError(error) {
   }
   return isPublicCode(error?.message)?error.message:'CYCLE_EVENT_STOPPED';
 }
-export async function coordinatorResult(operation, confirmingDraft) {
+export async function coordinatorResult(operation, confirmingDraft, env={}) {
+  if(env.OFFICIAL_PREFLIGHT_OUTCOME==='failure') {
+    return {status:'BLOCKED',reason:env.OFFICIAL_PREFLIGHT_ERROR||'OFFICIAL_RELEASE_PREFLIGHT_UNAVAILABLE',publishInvoked:false};
+  }
   try { return await operation(); }
   catch(error) {
     if(!confirmingDraft) throw error;

@@ -35,15 +35,24 @@ function fixture() {
 it('uses matching protected completion evidence only while it covers all historical publication writes',()=>{
   const {snapshot,fact}=fixture(),cycle=snapshot.cycles[0]!.value;
   const context={repository:snapshot.repository,repositoryId:snapshot.repositoryId,appBotId:snapshot.appBotId,cycle};
-  const raw={path:'evidence/publication/'+digest('raw')+'.json',commit:D,content:'raw',value:{observedAt:NOW}};
+  const start={path:'evidence/publication/'+digest('start')+'.json',commit:D,content:'start',
+    value:{startEvidencePath:null,observedAt:NOW,centralRun:{id:42,runAttempt:1},job:{id:8},stepNumber:5,targetsDigest:digest('targets'),targets:[{unitId:cycle.units[0]!.id}]}};
+  const raw={path:'evidence/publication/'+digest('raw')+'.json',commit:D,content:'raw',
+    value:{...start.value,startEvidencePath:start.path,centralRun:{...start.value.centralRun,status:'completed'},execution:{outcome:'EFFECT_CONFIRMED'},
+      objects:[{unitId:cycle.units[0]!.id,releaseId:1,status:'MATCH'}]}};
   const value={schemaVersion:1 as const,repositoryId:snapshot.repositoryId,cycleId:cycle.id,source:fact.source,observation:fact.observation,
     provenance:[{path:raw.path,digest:digest('raw'),observedAt:NOW,sourceUrl:'https://api.github.com/repos/example/product'}]};
   const archive={...completionFile(value),value,commit:D};
-  const records=[archive,raw],check=()=>publicationAlreadyCompleted(context,records,[raw]);
+  const records=[archive,start,raw],check=()=>publicationAlreadyCompleted(context,records,[start,raw]);
   expect(check()).toBe(false);
   cycle.completedEvidencePath=archive.path;
   expect(check()).toBe(true);
-  expect(publicationAlreadyCompleted(context,[archive],[raw])).toBe(false);
+  expect(publicationAlreadyCompleted(context,records,[start])).toBe(false);
+  expect(publicationAlreadyCompleted(context,records,[start,raw,{...start,path:'unconfirmed-start'}])).toBe(false);
+  raw.value.execution.outcome='UNKNOWN';
+  expect(check()).toBe(false);
+  raw.value.execution.outcome='EFFECT_CONFIRMED';
+  expect(publicationAlreadyCompleted(context,[archive],[start,raw])).toBe(false);
   expect(publicationAlreadyCompleted(context,[{...archive,commit:'invalid'},raw],[raw])).toBe(false);
   raw.value.observedAt='2027-01-01T00:00:00Z';
   expect(check()).toBe(false);

@@ -115,11 +115,12 @@ jobs:
       - name: Check the official branch-wide release scope
         if: ${{ steps.official_plan.outputs.ready == 'true' }}
         id: official_preflight
+        continue-on-error: true
         env:
           OFFICIAL_RELEASE_TOKEN: ${{ steps.official_token.outputs.token }}
         run: node scripts/official-release.mjs
       - name: Create the official tag and draft
-        if: ${{ steps.official_preflight.outputs.create == 'true' }}
+        if: ${{ steps.official_preflight.outcome == 'success' && steps.official_preflight.outputs.create == 'true' }}
         id: official_draft
         # GitHub object readback decides whether a partial Action can be resumed.
         continue-on-error: true
@@ -144,6 +145,8 @@ jobs:
         run: node scripts/official-release.mjs present
       - name: business-release-coordinator
         env:
+          OFFICIAL_PREFLIGHT_OUTCOME: ${{ steps.official_preflight.outcome }}
+          OFFICIAL_PREFLIGHT_ERROR: ${{ steps.official_preflight.outputs.error }}
           STEWARD_CENTRAL_TOKEN: ${{ github.token }}
           STEWARD_APP_PRIVATE_KEY: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
           STEWARD_CONTROLLER_SHA: ${{ github.workflow_sha }}

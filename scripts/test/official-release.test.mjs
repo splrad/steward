@@ -289,7 +289,8 @@ test('the pinned Action runs only after the gated product and branch checks, in 
   const action=steps[position('official_draft')];
   assert.match(action.uses,/^googleapis\/release-please-action@[a-f0-9]{40}$/);
   assert.ok(lock.includes(`'${action.uses}'`));
-  assert.equal(action.if,"${{ steps.official_preflight.outputs.create == 'true' }}");
+  assert.equal(action.if,"${{ steps.official_preflight.outcome == 'success' && steps.official_preflight.outputs.create == 'true' }}");
+  assert.equal(steps[position('official_preflight')]['continue-on-error'],true);
   assert.equal(action.with['skip-github-pull-request'],true);
   assert.equal(action.with['release-type'],undefined);
   assert.match(workflow.concurrency.group,/steward-release-coordinator/);

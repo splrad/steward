@@ -34,7 +34,23 @@ export function publicationAlreadyCompleted(context:EvidenceContext, records:Pro
   try { fact=archivedCompletion(record,records,appBotId); }
   catch { return false; } // The caller still reconciles this cycle against GitHub.
   const observed=Date.parse(fact.observation.observedAt);
-  return fact.provenanceComplete && completionMatchesCycle(repositoryId,cycle,fact.source)
+  // A unit's completion archive may cite just one MATCH. Reconcile each individual
+  // start with its own latest terminal observation before releasing the shared gate.
+  const starts=publications.filter(record=>record.value.startEvidencePath===null);
+  if(publications.some(({value})=>value.startEvidencePath!==null && !starts.some(start=>start.path===value.startEvidencePath)))return false;
+  const settled=starts.every(start=>{
+    const writes=publications.filter(({value})=>value.startEvidencePath===start.path);
+    const latest=Math.max(...writes.map(({value})=>Date.parse(value.observedAt)));
+    return latest>=Date.parse(start.value.observedAt) && writes.filter(({value})=>Date.parse(value.observedAt)===latest).every(({value})=>
+      value.centralRun.id===start.value.centralRun.id && value.centralRun.runAttempt===start.value.centralRun.runAttempt
+      && value.job.id===start.value.job.id && value.stepNumber===start.value.stepNumber && value.targetsDigest===start.value.targetsDigest
+      && value.centralRun.status==='completed' && value.execution.outcome==='EFFECT_CONFIRMED'
+      && start.value.targets.every((target:{unitId:string})=>value.objects.some((object:{unitId:string;releaseId:number;status:string})=>
+        object.unitId===target.unitId && object.status==='MATCH' && cycle.units.some(unit=>unit.id===object.unitId && unit.releaseId===object.releaseId))));
+  });
+  return settled && cycle.publications.every(item=>starts.some(({value})=>value.centralRun.id===item.centralRunId
+    && value.centralRun.runAttempt===item.centralRunAttempt))
+    && fact.provenanceComplete && completionMatchesCycle(repositoryId,cycle,fact.source)
     && publications.every(item=>Date.parse(item.value.observedAt)<=observed)
     && cycle.publications.every(item=>Date.parse(item.observedAt)<=observed && Date.parse(item.firstSentAt)<=observed)
     && evaluateCompletion(fact.source,fact.observation,fact.observation.observedAt).result==='PASS';
