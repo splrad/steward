@@ -74,16 +74,17 @@ jobs:
                 then error("A draft conflicts with the promoted release")
                 else any(.[]; .tag_name == $tag) end')
           echo "published=$published" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#controller-}" >> "$GITHUB_OUTPUT"
       - name: Publish release notes
         if: steps.inspect.outputs.published == 'false'
         uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         with:
           config-name: ${{ env.TAG_PREFIX == 'v' && 'template-release.yml' || 'controller-release.yml' }}@${{ github.sha }}
           tag: ${{ github.ref_name }}
-          name: Steward ${{ env.TAG_PREFIX == 'v' && '仓库模板' || '治理控制器' }} ${{ github.ref_name }}
+          name: ${{ env.TAG_PREFIX == 'v' && 'Template' || 'Controller' }} ${{ steps.inspect.outputs.version }}
           from: ${{ needs.range.outputs.previous }}
           commitish: ${{ github.sha }}
-          footer: '[完整变更](https://github.com/splrad/steward/compare/${{ needs.range.outputs.previous }}...${{ github.ref_name }})'
+          footer: '[Full Changelog](https://github.com/splrad/steward/compare/${{ needs.range.outputs.previous }}...${{ github.ref_name }})'
           latest: legacy
           publish: true
       - name: Verify the published release and its tag
