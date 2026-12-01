@@ -300,7 +300,7 @@ it.each(['observation','intent','receipt'])('recovers after process loss at %s u
   expect(f.records.get(12).requests).toHaveLength(1);
 });
 
-it.each([403,503])('retains HTTP %i and only permits a proven rejection to be retried',async status=>{
+it.each([[403,true],[409,true],[410,true],[503,false]] as const)('retains HTTP %i and only permits a proven rejection to be retried',async(status,rejected)=>{
   const f=await fixture(), request=f.io.request, expectedRun=structuredClone(f.run);
   f.io.request=async(method:string,path:string)=>{
     if(method!=='POST')return request(method,path);
@@ -311,8 +311,8 @@ it.each([403,503])('retains HTTP %i and only permits a proven rejection to be re
   expect(await event(1)).toMatchObject({status:'UNKNOWN',reason:'HTTP_'+status});
   expect((await event(1)).status).toBe('UNKNOWN');expect(f.posts()).toHaveLength(1);
   f.io.request=request;
-  expect((await event(2)).status).toBe(status===403?'ACCEPTED':'UNKNOWN');
-  expect(f.posts()).toHaveLength(status===403?2:1);
+  expect((await event(2)).status).toBe(rejected?'ACCEPTED':'UNKNOWN');
+  expect(f.posts()).toHaveLength(rejected?2:1);
 });
 
 it('allows at most one sender when two receivers observe the same failed attempt',async()=>{

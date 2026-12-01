@@ -14,7 +14,7 @@ const policyRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const check=(value,code)=>{if(!value)throw workflowError('MAINTENANCE_'+code);};
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const definiteRejections=new Set([400,401,403,404,422,429]);
+const definiteRejections=new Set([400,401,403,404,409,410,422,429]);
 const positive=value=>Number.isSafeInteger(value)&&value>0;
 const sha=value=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value);
 const utc=value=>{check(typeof value==='string'&&/(?:Z|[+-]\d\d:\d\d)$/.test(value)&&Number.isFinite(Date.parse(value)),'TIME');return new Date(value).toISOString();};

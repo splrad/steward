@@ -28,6 +28,7 @@ it('retains a lost check-write diagnostic even when the caller reconciles it by 
 });
 
 it('keeps state-write reasons and drops arbitrary messages, causes, process output and headers',async()=>{
+  expect(diagnostic(new Error('QUALITY_OUTPUT_LIMIT'),'translation')).toEqual({stage:'translation',reason:'QUALITY_OUTPUT_LIMIT'});
   const input=Object.assign(new Error('QUALITY_'+secret),{stderr:secret,stdout:secret,
     response:{headers:{authorization:secret}},cause:new Error(secret)});
   expect(diagnostic(input,'read-state')).toEqual({stage:'read-state',reason:'UNCLASSIFIED'});
