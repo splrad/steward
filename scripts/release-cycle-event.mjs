@@ -285,7 +285,8 @@ export async function main(env=process.env) {
             centralInvocation:{runId:run.id,runAttempt:run.run_attempt,controllerSha:run.head_sha,defaultBranch:'main'}})}));
       });
     });
-    const result=await cycleStage('PARTICIPATION',()=>withCycleEventProduct(app,event,processProduct));
+    const result=await coordinatorResult(()=>cycleStage('PARTICIPATION',()=>withCycleEventProduct(app,event,processProduct)),
+      !officialStage && Boolean(env.OFFICIAL_RELEASE_TOKEN));
     if(officialStage==='select') {
       const {officialDelivery}=result;
       if(officialDelivery) {
@@ -379,6 +380,14 @@ export function publicCycleError(error) {
   }
   return isPublicCode(error?.message)?error.message:'CYCLE_EVENT_STOPPED';
 }
+export async function coordinatorResult(operation, confirmingDraft) {
+  try { return await operation(); }
+  catch(error) {
+    if(!confirmingDraft) throw error;
+    return {status:'BLOCKED',reason:publicCycleError(error),publishInvoked:false};
+  }
+}
+
 export function checkDraftDelivery(result, selected) {
   if(result.reason==='PUBLICATION_WRITE_UNRECONCILED' || selected && result.status!=='DRAFT_READY' && !(result.status==='OBSERVED' && result.reason==='FORMAL_RELEASES_VERIFIED')) {
     throw Error('发行草稿附件尚未确认就绪。'+(result.reason??result.status)

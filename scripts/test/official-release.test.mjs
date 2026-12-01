@@ -284,7 +284,8 @@ test('the pinned Action runs only after the gated product and branch checks, in 
   assert.ok(position('official_draft') < position('official_presentation') &&
     position('official_presentation') < steps.findIndex(step => step.name === 'business-release-coordinator'));
   assert.equal(presentation.run,'node scripts/official-release.mjs present');
-  assert.equal(presentation.if,"${{ steps.official_preflight.outcome == 'success' }}");
+  assert.equal(presentation.if,"${{ steps.official_preflight.outcome == 'success' && steps.official_draft.outcome != 'failure' }}");
+  assert.equal(presentation['continue-on-error'],true);
   const action=steps[position('official_draft')];
   assert.match(action.uses,/^googleapis\/release-please-action@[a-f0-9]{40}$/);
   assert.ok(lock.includes(`'${action.uses}'`));

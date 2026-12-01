@@ -30,7 +30,9 @@ export function publicationAlreadyCompleted(context:EvidenceContext, records:Pro
   const {cycle,repositoryId,appBotId}=context;
   const record=records.find(item=>item.path===cycle.completedEvidencePath);
   if(!record) return false;
-  const fact=archivedCompletion(record,records,appBotId);
+  let fact:CycleCompletionFact;
+  try { fact=archivedCompletion(record,records,appBotId); }
+  catch { return false; } // The caller still reconciles this cycle against GitHub.
   const observed=Date.parse(fact.observation.observedAt);
   return fact.provenanceComplete && completionMatchesCycle(repositoryId,cycle,fact.source)
     && publications.every(item=>Date.parse(item.value.observedAt)<=observed)

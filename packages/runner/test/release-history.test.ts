@@ -44,6 +44,7 @@ it('uses matching protected completion evidence only while it covers all histori
   cycle.completedEvidencePath=archive.path;
   expect(check()).toBe(true);
   expect(publicationAlreadyCompleted(context,[archive],[raw])).toBe(false);
+  expect(publicationAlreadyCompleted(context,[{...archive,commit:'invalid'},raw],[raw])).toBe(false);
   raw.value.observedAt='2027-01-01T00:00:00Z';
   expect(check()).toBe(false);
   raw.value.observedAt=NOW;

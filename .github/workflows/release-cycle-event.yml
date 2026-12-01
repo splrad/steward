@@ -133,7 +133,9 @@ jobs:
           skip-github-pull-request: true
       - name: Apply the reviewed notes to the verified draft
         id: official_presentation
-        if: ${{ steps.official_preflight.outcome == 'success' }}
+        if: ${{ steps.official_preflight.outcome == 'success' && steps.official_draft.outcome != 'failure' }}
+        # Final confirmation retries presentation and verifies the same draft before attaching any assets.
+        continue-on-error: true
         env:
           OFFICIAL_RELEASE_TOKEN: ${{ steps.official_token.outputs.token }}
           OFFICIAL_RELEASE_ACTION_ID: ${{ steps.official_draft.outputs.id }}
