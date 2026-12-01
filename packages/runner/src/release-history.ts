@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {completionMatchesCycle,decodeCompletionArchive,reconcileCycleHistory,type CompletionArchive,type CycleCompletionFact,type CycleHistoryFact,type RepairDecisionFact} from '../../core/src/release-history.js';
 import {githubUnits,evaluateCompletion,type CycleRecord,type RepositoryRecord} from '../../core/src/release-observation.js';
-import {validatePublication} from './release-publication.js';
+import {confirmsPublicationStart,validatePublication} from './release-publication.js';
 import {readCycleDelivery} from './release-pipeline.js';
 import {verifyExecutionSource} from './release-run.js';
 import {archiveFile,NativeEvidenceReader,EvidenceReadError,nativeRunFact,type EvidenceContext,type EvidenceTransport} from './native-release-evidence.js';
@@ -46,9 +46,7 @@ export function publicationAlreadyCompleted(context:EvidenceContext, records:Pro
     const writes=publications.filter(({value})=>value.startEvidencePath===start.path);
     const latest=Math.max(...writes.map(({value})=>Date.parse(value.observedAt)));
     return latest>=Date.parse(start.value.observedAt) && writes.filter(({value})=>Date.parse(value.observedAt)===latest).every(({value})=>
-      value.centralRun.id===start.value.centralRun.id && value.centralRun.runAttempt===start.value.centralRun.runAttempt
-      && value.job.id===start.value.job.id && value.stepNumber===start.value.stepNumber && value.targetsDigest===start.value.targetsDigest
-      && value.centralRun.status==='completed' && value.execution.outcome==='EFFECT_CONFIRMED'
+      confirmsPublicationStart(start.value,value) && value.objects.length===start.value.targets.length
       && start.value.targets.every((target:{unitId:string})=>value.objects.some((object:{unitId:string;releaseId:number;status:string})=>
         object.unitId===target.unitId && object.status==='MATCH' && cycle.units.some(unit=>unit.id===object.unitId && unit.releaseId===object.releaseId))));
   });

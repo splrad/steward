@@ -61,6 +61,10 @@ it('reuses protected completion only when native publication evidence covers eve
   expect(check([start,{...raw,path:start.path}])).toBe(false);
   const later={...raw.value,observedAt:'2027-01-01T00:00:00Z'};
   expect(check([start,raw,{...publicationFile(later),commit:D,value:later}])).toBe(false);
+  const wrongRun=structuredClone(raw.value);
+  wrongRun.centralRun.createdAt=NOW;
+  wrongRun.attempts[0].run.createdAt=NOW;
+  expect(check([start,{...publicationFile(wrongRun),commit:D,value:wrongRun}])).toBe(false);
   const wrongTarget={...start.value,targetsDigest:digest('wrong')};
   expect(check([{...publicationFile(wrongTarget),value:wrongTarget,commit:D},raw])).toBe(false);
   cycle.publications.push({unitId:'different-unit',tag,sourceSha:S,manifestDigest:sourceUnit.manifestDigest,releaseId:50,

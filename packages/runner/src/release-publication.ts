@@ -39,6 +39,19 @@ export function validatePublication(context:EvidenceContext,file:PublicationFile
     &&centralPublicationSource(value.centralRun),'central source');
   return value;
 }
+// Reconstruct the terminal observation from the immutable start and the original native attempt.
+export function confirmsPublicationStart(start:NativePublication, terminal:NativePublication) {
+  const attempt=terminal.attempts.find(item=>item.run.runAttempt===start.centralRun.runAttempt);
+  const job=attempt?.jobs.find(item=>item.id===start.job.id);
+  const step=job?.steps.find(item=>item.number===start.stepNumber);
+  const started=start.job.steps.find(item=>item.number===start.stepNumber);
+  if(!attempt || !job || !step || !started || !step.completedAt || !same(attempt.run,terminal.centralRun) || !same(job,terminal.job))return false;
+  const run={...start.centralRun,status:'completed',conclusion:attempt.run.conclusion,updatedAt:attempt.run.updatedAt};
+  const completedJob={...start.job,status:'completed',conclusion:job.conclusion,completedAt:job.completedAt,steps:job.steps};
+  const execution={...start.execution,outcome:'EFFECT_CONFIRMED',completedAt:step.completedAt,observedAt:terminal.observedAt};
+  return same(run,terminal.centralRun) && same(completedJob,job) && step.name===started.name && step.startedAt===started.startedAt
+    && same(execution,terminal.execution) && terminal.stepNumber===start.stepNumber && terminal.targetsDigest===start.targetsDigest;
+}
 async function centralAttempt(io:EvidenceTransport,id:number,attempt:number,expected?:CentralInvocation) {
   const reader=new NativeEvidenceReader(io,central),run=nativeRunFact(await reader.json(`actions/runs/${id}/attempts/${attempt}`));
   const repository=await reader.json(''),workflow=await reader.json(`actions/workflows/${run.workflowId}`);
