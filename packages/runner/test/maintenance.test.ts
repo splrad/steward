@@ -168,11 +168,11 @@ it('supports many health-only attempts without an invented platform attempt cap'
   const f=await fixture('sync-managed.yml');f.run.run_attempt=101;f.jobs.push(...Array.from({length:100},(_,i)=>job(10+i,'automation-health',i+2,'success')));
   expect((await f.execute()).status).toBe('ACCEPTED');expect(maintenanceDisposition(f.records.get(12))).toBe('FAILED');
 });
-it('re-observes an unknown send once in a later coordinator wake, retaining the two-request ceiling',async()=>{
+it('never resends an unresolved attempt, even after a new coordinator wake',async()=>{
   const f=await fixture();f.mode='unknown';expect((await f.execute()).status).toBe('UNKNOWN');
   const input={...f,reader:new NativeEvidenceReader(f.io,'splrad/steward'),branch:'main',runId:12,coordinator:{...coordinator,runId:901},now};
-  expect((await api.recoverMaintenanceRun(input)).status).toBe('UNKNOWN');expect(f.posts()).toHaveLength(2);
-  expect((await api.recoverMaintenanceRun({...input,coordinator:{...coordinator,runId:902}})).status).toBe('EXHAUSTED');expect(f.posts()).toHaveLength(2);
+  expect((await api.recoverMaintenanceRun(input)).status).toBe('UNKNOWN');expect(f.posts()).toHaveLength(1);
+  expect((await api.recoverMaintenanceRun({...input,coordinator:{...coordinator,runId:902}})).status).toBe('UNKNOWN');expect(f.posts()).toHaveLength(1);
 });
 it('does not repeat an acknowledged recovery while its next attempt remains invisible',async()=>{
   const f=await fixture();f.mode='acknowledged-not-visible';expect((await f.execute()).status).toBe('UNKNOWN');
@@ -203,9 +203,10 @@ it('reconciles only the event attempt; replayed unknowns cannot spend a second s
   expect((await event({...coordinator,runId:901})).status).toBe('UNKNOWN');
   expect(f.posts()).toHaveLength(1);expect(f.saves).toBe(saves);
   f.mode='accepted';
-  expect((await event({...coordinator,runAttempt:2})).status).toBe('ACCEPTED');
+  expect((await event({...coordinator,runAttempt:2})).status).toBe('UNKNOWN');
+  expect(f.posts()).toHaveLength(1);
+  f.run.run_attempt++;
   expect((await event()).status).toBe('SUPERSEDED');
-  expect(f.posts()).toHaveLength(2);
 });
 it('binds the native event identity and closes a successful recovery once',async()=>{
   const f=await fixture('sync-managed.yml');f.run.event='repository_dispatch';
@@ -258,3 +259,78 @@ it.each(['recovered','missing-template','all-skipped','failed-now-skipped','orig
     }
     expect(f.posts()).toHaveLength(mode==='recovered'||mode==='identity-drift'?1:0);
   });
+
+it.each(['facts-before','facts-after','claim-before','claim-after','dispatch-policy'])(
+  'resumes %s after a transport interruption with one reservation and one POST',async checkpoint=>{
+    const f=await fixture(), save=f.store.save;
+    const expectedRun=structuredClone(f.run);
+    let interrupted=false;
+    const disconnect=()=>{interrupted=true;throw Object.assign(new Error('private detail'),{code:'ECONNRESET'});};
+    f.store.save=async(value:any,prior:any)=>{
+      const phase=value.requests.length===0?'facts':'claim';
+      if(!interrupted && checkpoint===phase+'-before')disconnect();
+      await save(value,prior);
+      if(!interrupted && checkpoint===phase+'-after')disconnect();
+    };
+    const beforePost=async()=>{
+      if(!interrupted && checkpoint==='dispatch-policy' && f.records.get(12)?.requests.length===1)disconnect();
+    };
+    const result=await api.recoverMaintenanceRun({...f,expectedRun,beforePost,coordinator,branch:'main',runId:12,
+      now,reader:new NativeEvidenceReader(f.io,'splrad/steward')});
+    expect(interrupted).toBe(true);expect(result.status).toBe('ACCEPTED');
+    expect(f.posts()).toHaveLength(1);expect(f.records.get(12).requests).toHaveLength(1);
+  });
+
+it.each(['observation','intent','receipt'])('recovers after process loss at %s using durable evidence',async checkpoint=>{
+  const f=await fixture(),save=f.store.save,expectedRun=structuredClone(f.run);
+  f.mode='delayed';
+  f.store.save=async(value:any,prior:any)=>{
+    if(checkpoint==='receipt' && value.requests[0]?.responseStatus===201)throw Error('process stopped');
+    await save(value,prior);
+    if(checkpoint==='observation' && !value.requests.length || checkpoint==='intent' && value.requests.length)throw Error('process stopped');
+  };
+  await expect(f.execute()).rejects.toThrow('process stopped');
+  f.store.save=save;f.mode='accepted';
+  const replay=()=>api.recoverMaintenanceRun({...f,expectedRun,coordinator:{runId:901,runAttempt:1},branch:'main',
+    runId:12,now,reader:new NativeEvidenceReader(f.io,'splrad/steward')});
+  expect((await replay()).status).toBe(checkpoint==='observation'?'ACCEPTED':'UNKNOWN');
+  expect(f.posts()).toHaveLength(checkpoint==='intent'?0:1);
+  expect(f.records.get(12).requests).toHaveLength(1);
+});
+
+it.each([403,503])('retains HTTP %i and only permits a proven rejection to be retried',async status=>{
+  const f=await fixture(), request=f.io.request, expectedRun=structuredClone(f.run);
+  f.io.request=async(method:string,path:string)=>{
+    if(method!=='POST')return request(method,path);
+    f.calls.push([method,path]);return response({},status);
+  };
+  const event=(attempt:number)=>api.recoverMaintenanceRun({...f,expectedRun,coordinator:{...coordinator,runAttempt:attempt},
+    branch:'main',runId:12,now,reader:new NativeEvidenceReader(f.io,'splrad/steward')});
+  expect(await event(1)).toMatchObject({status:'UNKNOWN',reason:'HTTP_'+status});
+  expect((await event(1)).status).toBe('UNKNOWN');expect(f.posts()).toHaveLength(1);
+  f.io.request=request;
+  expect((await event(2)).status).toBe(status===403?'ACCEPTED':'UNKNOWN');
+  expect(f.posts()).toHaveLength(status===403?2:1);
+});
+
+it('allows at most one sender when two receivers observe the same failed attempt',async()=>{
+  const f=await fixture(), expectedRun=structuredClone(f.run), save=f.store.save;
+  let release!:()=>void;
+  const bothReady=new Promise<void>(resolve=>{release=resolve;});
+  let contenders=0;
+  // Seed only the failure fact, exactly as after a process died before reserving a send.
+  f.store.save=async(value:any,prior:any)=>{await save(value,prior);throw Error('stopped');};
+  await expect(f.execute()).rejects.toThrow('stopped');
+  f.store.save=async(value:any,prior:any)=>{
+    if(value.requests.length && !prior.requests.length){
+      if(++contenders===2)release();
+      await bothReady;
+    }
+    await save(value,prior);
+  };
+  const receive=(runId:number)=>api.recoverMaintenanceRun({...f,expectedRun,coordinator:{runId,runAttempt:1},
+    branch:'main',runId:12,now,reader:new NativeEvidenceReader(f.io,'splrad/steward')});
+  const results=await Promise.allSettled([receive(901),receive(902)]);
+  expect(results.filter(r=>r.status==='fulfilled').map(r=>r.value.status)).toEqual(['ACCEPTED']);
+  expect(f.posts()).toHaveLength(1);expect(f.records.get(12).requests).toHaveLength(1);
+});

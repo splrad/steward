@@ -7,9 +7,11 @@ import {jobFact,originalJobExecutions,activeMaintenanceWorkflows,maintenanceJobK
 import {writeReleaseRecords} from './release-record.mjs';
 import {centralRegistrationWorkflow, registrationRunName} from './repository-registration-policy.mjs';
 
+import {atStep, confirmStateWrite, diagnostic, retryTransient, workflowError} from './workflow-diagnostic.mjs';
+
 const repositoryId=1296724484;
 const policyRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-const check=(value,code)=>{if(!value)throw Error('MAINTENANCE_'+code);};
+const check=(value,code)=>{if(!value)throw workflowError('MAINTENANCE_'+code);};
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const positive=value=>Number.isSafeInteger(value)&&value>0;
@@ -73,21 +75,21 @@ function jobsProjection(raw,run,definition) {
   }).sort((a,b)=>a.attempt-b.attempt||a.id-b.id);
 }
 
-export async function recoverMaintenanceRun({reader,io,workflow,definition,branch,runId,store,coordinator,expectedRun,beforePost,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now}) {
+async function prepareMaintenanceRun({reader,workflow,definition,branch,runId,store,coordinator,expectedRun,beforePost,now=Date.now}) {
   check(activeMaintenanceWorkflows.includes(definition.file),'WORKFLOW');
-  const run=await reader.json(`actions/runs/${runId}`);source(run,workflow,definition,branch);check(run.id===runId,'RUN_ID');
+  const run=await atStep('read-source-run',()=>reader.json(`actions/runs/${runId}`));source(run,workflow,definition,branch);check(run.id===runId,'RUN_ID');
   if(expectedRun) {
     check(same(identity(run),identity(expectedRun)),'EVENT_IDENTITY');
     if(run.run_attempt>expectedRun.run_attempt)return {status:'SUPERSEDED'};
     check(run.run_attempt===expectedRun.run_attempt,'EVENT_ATTEMPT');
     if(run.status==='completed')check(run.conclusion===expectedRun.conclusion,'EVENT_CONCLUSION');
   }
-  if(run.status!=='completed')return {status:'WAIT'};
+  if(run.status!=='completed')return {status:'WAIT',stage:'read-source-run',reason:'SOURCE_IN_PROGRESS'};
   if(isRegistrationRun(run))return {status:'REGISTRATION'};
-  const jobs=jobsProjection(await reader.pages(`actions/runs/${runId}/jobs?filter=all`,'jobs'),run,definition);
-  const after=await reader.json(`actions/runs/${runId}`);source(after,workflow,definition,branch);
-  if(!same(observation(run),observation(after)))return {status:'WAIT'};
-  const prior=await store.load(runId);
+  const jobs=jobsProjection(await atStep('read-source-jobs',()=>reader.pages(`actions/runs/${runId}/jobs?filter=all`,'jobs')),run,definition);
+  const after=await atStep('read-source-run',()=>reader.json(`actions/runs/${runId}`));source(after,workflow,definition,branch);
+  if(!same(observation(run),observation(after)))return {status:'WAIT',stage:'read-source-jobs',reason:'RUN_CHANGED'};
+  const prior=await atStep('read-failure-record',()=>store.load(runId));
   const record=decodeMaintenanceRecord(Buffer.from(JSON.stringify({schemaVersion:1,repositoryId,workflowFile:definition.file,workflowId:workflow.id,runId,
     headSha:run.head_sha,headBranch:branch,event:run.event,createdAt:utc(run.created_at),runAttempt:run.run_attempt,conclusion:run.conclusion,
     jobs,observedAt:new Date(now()).toISOString(),requests:prior?.requests??[]})),repositoryId,`maintenance/${runId}.json`);
@@ -95,50 +97,88 @@ export async function recoverMaintenanceRun({reader,io,workflow,definition,branc
   const disposition=maintenanceDisposition(record);
   // A health-only failure neither creates a maintenance failure record nor consumes a recovery request.
   if(disposition==='SATISFIED'&&!prior)return {status:'SATISFIED'};
-  if(!prior&&disposition==='UNKNOWN')return {status:'UNKNOWN'};
+  if(!prior&&disposition==='UNKNOWN')return {status:'UNKNOWN',stage:'evaluate-jobs',reason:'INCOMPLETE_EVIDENCE'};
   const unchanged=expectedRun&&prior&&same({...prior,observedAt:record.observedAt},record);
-  if(!unchanged)await store.save(record,prior);
-  if(disposition!=='FAILED')return {status:disposition};
-  if(now()-Date.parse(record.createdAt)>30*24*60*60_000)return {status:'EXPIRED'};
-  // An accepted response waits for native visibility. An unknown/rejected send can be reconciled once
-  // by a later serialized coordinator wake, using fresh complete facts and the second reserved slot.
-  if(record.requests.some(r=>r.fromAttempt===run.run_attempt&&(r.responseStatus===201
-    ||r.coordinatorRunId===coordinator.runId&&r.coordinatorRunAttempt===coordinator.runAttempt
-    ||expectedRun&&r.coordinatorRunId!==coordinator.runId)))return {status:'UNKNOWN'};
-  if(!maintenanceFailed(run.conclusion))return {status:'UNKNOWN'};
+  if(!unchanged)await atStep('save-failure-record',()=>store.save(record,prior));
+  if(disposition!=='FAILED')return disposition==='SATISFIED'?{status:disposition}
+    :{status:disposition,stage:'evaluate-jobs',reason:disposition==='EXHAUSTED'?'RECOVERY_BUDGET_USED':'INCOMPLETE_EVIDENCE'};
+  if(now()-Date.parse(record.createdAt)>30*24*60*60_000)return {status:'EXPIRED',stage:'evaluate-source-age',reason:'SOURCE_EXPIRED'};
+  // A missing receipt (including old records) or a server error cannot prove rejection.
+  const previous=record.requests.findLast(request=>request.fromAttempt===run.run_attempt);
+  if(previous) {
+    const rejected=[400,401,403,404,422,429].includes(previous.responseStatus);
+    const sameReceiver=previous.coordinatorRunId===coordinator.runId;
+    if(!rejected || (sameReceiver && previous.coordinatorRunAttempt===coordinator.runAttempt) || (expectedRun && !sameReceiver)) {
+      return {status:'UNKNOWN',stage:'reconcile-prior-request',reason:previous.responseStatus===null?'NO_RECEIPT':'HTTP_'+previous.responseStatus};
+    }
+  }
+  if(!maintenanceFailed(run.conclusion))return {status:'UNKNOWN',stage:'evaluate-source-run',reason:'SOURCE_NOT_FAILED'};
   // A native failed-jobs rerun executes the original workflow revision.
   const retiredJob = record.jobs.findLast(job => job.key === 'automation-health');
-  if (retiredJob && !['success', 'skipped'].includes(retiredJob.conclusion)) return {status:'UNKNOWN'};
-  if(beforePost)await beforePost();
+  if (retiredJob && !['success', 'skipped'].includes(retiredJob.conclusion)) return {status:'UNKNOWN',stage:'evaluate-jobs',reason:'RETIRED_JOB_WOULD_RERUN'};
+  if(beforePost)await atStep('verify-write-policy',beforePost);
+  return {run,record:unchanged?prior:record};
+}
+
+export async function recoverMaintenanceRun(options) {
+  const {reader,io,store,coordinator,runId,workflow,definition,branch,beforePost,expectedRun,
+    wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=Date.now}=options;
+  // A retry always re-reads native facts and the ledger, including a write whose response was lost.
+  const prepared=await retryTransient(()=>atStep('prepare-recovery',()=>prepareMaintenanceRun(options)), 'prepare-recovery');
+  if(prepared.status)return prepared;
+  const {run,record}=prepared;
   const claim=structuredClone(record);
   claim.requests.push({fromAttempt:run.run_attempt,requestedAt:new Date(now()).toISOString(),coordinatorRunId:coordinator.runId,coordinatorRunAttempt:coordinator.runAttempt,responseStatus:null});
   claim.observedAt=claim.requests.at(-1).requestedAt;
-  await store.save(claim,unchanged?prior:record);
-  // Persisted intent ownership and exact native source must both still agree before the only POST.
-  check(same(await store.load(runId),claim),'CLAIM_CHANGED');
-  const active=await reader.json(`actions/workflows/${workflow.id}`);
-  if(active.id!==workflow.id||active.path!==workflow.path||active.state!=='active')return {status:'WAIT'};
-  const fresh=await reader.json(`actions/runs/${runId}`);source(fresh,workflow,definition,branch);
-  if(!same(observation(fresh),observation(run)))return {status:'WAIT'};
-  if(beforePost)await beforePost();
-  let response;
-  try{response=await io.request('POST',reader.path(`actions/runs/${runId}/rerun-failed-jobs`));}catch{}
+
+  async function sourceReady() {
+    const active=await atStep('verify-source-workflow',()=>reader.json(`actions/workflows/${workflow.id}`));
+    if(active.id!==workflow.id||active.path!==workflow.path||active.state!=='active')return {status:'WAIT',stage:'verify-source-workflow',reason:'WORKFLOW_CHANGED'};
+    const fresh=await atStep('verify-source-attempt',()=>reader.json(`actions/runs/${runId}`));
+    source(fresh,workflow,definition,branch);
+    if(!same(observation(fresh),observation(run)))return {status:'WAIT',stage:'verify-source-attempt',reason:'RUN_CHANGED'};
+  }
+
+  // This closure owns one exact reservation. Neither a restart nor another receiver inherits its
+  // proof that POST has not started. Never include the POST in a retryable operation.
+  let reservationStarted=false;
+  const stop=await retryTransient(async()=>{
+    const changed=await sourceReady();
+    if(changed)return changed;
+    // Only this live invocation can adopt a matching write after losing its acknowledgement.
+    const alreadySaved=reservationStarted && same(await atStep('read-rerun-intent',()=>store.load(runId)),claim);
+    if(!alreadySaved) {
+      reservationStarted=true;
+      await atStep('save-rerun-intent',()=>store.save(claim,record));
+    }
+    check(same(await atStep('confirm-rerun-intent',()=>store.load(runId)),claim),'CLAIM_CHANGED');
+    const stale=await sourceReady();
+    if(stale)return stale;
+    if(beforePost)await atStep('verify-dispatch-policy',beforePost);
+  }, 'reserve-rerun');
+  if(stop)return stop;
+  let response, sendFailure;
+  try { response=await io.request('POST',reader.path(`actions/runs/${runId}/rerun-failed-jobs`)); }
+  catch(error) { sendFailure=diagnostic(error,'send-rerun'); console.warn(JSON.stringify(sendFailure)); }
   const responseRecord=structuredClone(claim);responseRecord.requests.at(-1).responseStatus=response?.status??null;responseRecord.observedAt=new Date(now()).toISOString();
-  await store.save(responseRecord,claim);
+  await atStep('save-rerun-receipt',()=>store.save(responseRecord,claim));
   // GitHub may acknowledge a rerun before the next attempt becomes visible.
   const delays=expectedRun&&response?.status===201?[0,2000,4000,8000]:[0];
   for(const delay of delays) {
     if(delay)await wait(delay);
-    const observed=await reader.json(`actions/runs/${runId}`);source(observed,workflow,definition,branch);
+    const observed=await atStep('read-source-run',()=>reader.json(`actions/runs/${runId}`));source(observed,workflow,definition,branch);
     check(same(identity(observed),identity(run))&&observed.run_attempt>=run.run_attempt,'RERUN_SOURCE');
     if(observed.run_attempt>run.run_attempt)return {status:'ACCEPTED'};
   }
-  return {status:'UNKNOWN'};
+  if(sendFailure)return {status:'UNKNOWN',...sendFailure};
+  const status=response?.status;
+  if(status===201)return {status:'UNKNOWN',stage:'confirm-rerun',reason:'ACCEPTED_NOT_VISIBLE'};
+  return {status:'UNKNOWN',stage:'send-rerun',reason:Number.isInteger(status)?'HTTP_'+status:'NO_RECEIPT'};
 }
 
 /** The store writes exactly one central maintenance path through the existing fast-forward connection. */
 export function maintenanceGitStore({refresh,writeDirectory,defaultBranch,token,identity,beforePush},write=writeReleaseRecords) {
-  const current=async()=>{const state=await refresh();check(state.snapshot.repositoryId===repositoryId&&state.snapshot.targetRef==='steward/release-state','STATE_SCOPE');return state;};
+  const current=async()=>{const state=await atStep('load-ledger-snapshot',refresh);check(state.snapshot.repositoryId===repositoryId&&state.snapshot.targetRef==='steward/release-state','STATE_SCOPE');return state;};
   const find=(state,id)=>state.snapshot.domainRecords.find(r=>r.path===`maintenance/${id}.json`)??null;
   return {
     async load(id){return find(await current(),id)?.value??null;},
@@ -150,10 +190,10 @@ export function maintenanceGitStore({refresh,writeDirectory,defaultBranch,token,
       if(previous?.content===content&&state.snapshot.currentPaths.includes(path))return;
       const previousSha256=state.snapshot.currentPaths.includes(path)?hash(await state.readBytes(path)):null;
       const directory=join(writeDirectory,hash(JSON.stringify([state.snapshot.head,path,content])));await mkdir(writeDirectory,{recursive:true});
-      const result=await write({directory,remote:state.remote,repositoryId,defaultBranch,targetRef:'steward/release-state',writer:'maintenance',
-        expectedHead:state.snapshot.head,allowedPaths:[path],changes:[{path,content,sha256:hash(content),previousSha256}],identity},{token,beforePush});
-      check(['APPLIED','UNCHANGED'].includes(result.status),'ARCHIVE_UNCONFIRMED');
-      const readback=await current();check(readback.snapshot.currentPaths.includes(path)&&find(readback,value.runId)?.content===content,'ARCHIVE_READBACK');
+      const result=await atStep('write-ledger',()=>write({directory,remote:state.remote,repositoryId,defaultBranch,targetRef:'steward/release-state',writer:'maintenance',
+        expectedHead:state.snapshot.head,allowedPaths:[path],changes:[{path,content,sha256:hash(content),previousSha256}],identity},{token,beforePush}));
+      confirmStateWrite(result,'MAINTENANCE_ARCHIVE_UNCONFIRMED');
+      const readback=await atStep('read-back-ledger',current);check(readback.snapshot.currentPaths.includes(path)&&find(readback,value.runId)?.content===content,'ARCHIVE_READBACK');
     }
   };
 }

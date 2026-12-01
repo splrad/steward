@@ -1,3 +1,4 @@
+import { atStep } from './workflow-diagnostic.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp } from 'node:fs/promises';
@@ -119,7 +120,7 @@ export async function fetchState(root,repository,token,targetRef='steward/releas
   if(centralFirstUse) {
     if(repository.id!==1296724484||repository.full_name!=='splrad/steward'||targetRef!=='steward/release-state')throw new Error('RELEASE_CENTRAL_STATE_IDENTITY');
     const response=await io.request('GET','/repos/splrad/steward');
-    if(response.status!==200)throw new Error('RELEASE_CENTRAL_STATE_UNAVAILABLE');
+    if(response.status!==200)throw Object.assign(new Error('RELEASE_CENTRAL_STATE_UNAVAILABLE'),{status:response.status});
     const actual=JSON.parse(Buffer.from(response.bytes).toString('utf8'));
     if(actual.id!==repository.id||actual.full_name!==repository.full_name||actual.default_branch!==repository.default_branch||actual.archived!==false||actual.disabled!==false)throw new Error('RELEASE_CENTRAL_STATE_IDENTITY');
   }
@@ -128,27 +129,27 @@ export async function fetchState(root,repository,token,targetRef='steward/releas
     if(withGovernanceRules)await withGovernanceRules(verify);
     else await verify(token);
   }
-  else await assertReleaseWriterProtection(repository.full_name,targetRef,io,{token,fetcher,readCentralMaintenanceRules});
+  else await atStep('verify-state-protection',()=>assertReleaseWriterProtection(repository.full_name,targetRef,io,{token,fetcher,readCentralMaintenanceRules}));
   const response=await io.request('GET',`/repos/${repository.full_name}/git/ref/heads/${targetRef}`);
   // The central maintenance consumer starts without records until its first
   // real maintenance result creates steward/release-state.
   if(response.status===404&&centralFirstUse) {
     const confirmation=await io.request('GET',`/repos/${repository.full_name}/git/matching-refs/heads/${targetRef}`);
-    if(confirmation.status!==200)throw new Error('RELEASE_STATE_UNAVAILABLE');
+    if(confirmation.status!==200)throw Object.assign(new Error('RELEASE_STATE_UNAVAILABLE'),{status:confirmation.status});
     const matches=JSON.parse(Buffer.from(confirmation.bytes).toString('utf8'));
     if(!validMatchingRefs(matches,targetRef))throw new Error('RELEASE_STATE_IDENTITY');
     if(matches.some(r=>r.ref===`refs/heads/${targetRef}`))throw new Error('RELEASE_STATE_MOVED');
     return {remote,io,snapshot:{repositoryId:repository.id,targetRef,head:null,repository:null,domainRecords:[],currentPaths:[]},
       readBytes:async()=>{throw new Error('RELEASE_STATE_FILE_UNAVAILABLE');}};
   }
-  if(response.status!==200)throw new Error(response.status===404?'RELEASE_BOOTSTRAP_REQUIRED':'RELEASE_STATE_UNAVAILABLE');
+  if(response.status!==200)throw Object.assign(new Error(response.status===404?'RELEASE_BOOTSTRAP_REQUIRED':'RELEASE_STATE_UNAVAILABLE'),{status:response.status});
   const ref=JSON.parse(Buffer.from(response.bytes).toString('utf8'));
   if(ref.ref!==`refs/heads/${targetRef}`||ref.object?.type!=='commit'||!isGitSha(ref.object.sha))throw new Error('RELEASE_STATE_IDENTITY');
   const directory=await mkdtemp(join(root,'snapshot-')),profile=await mkdtemp(join(root,'profile-'));
   const env=isolatedBuildEnvironment(process.env,profile);
   Object.assign(env,{GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:`http.${remote}.extraheader`,GIT_CONFIG_VALUE_0:'AUTHORIZATION: basic '+Buffer.from('x-access-token:'+token).toString('base64')});
-  const git=async(...args)=>(await promisify(execFile)('git',['--no-replace-objects','-c','core.hooksPath=','-c','core.fsmonitor=false','-c','credential.helper=',...args],
-    {cwd:directory,env,encoding:'buffer',maxBuffer:32*1024*1024,timeout:90_000,windowsHide:true})).stdout;
+  const git=async(...args)=>atStep('git-'+args[0],async()=>(await promisify(execFile)('git',['--no-replace-objects','-c','core.hooksPath=','-c','core.fsmonitor=false','-c','credential.helper=',...args],
+    {cwd:directory,env,encoding:'buffer',maxBuffer:32*1024*1024,timeout:90_000,windowsHide:true})).stdout);
   await git('init','--initial-branch=state-read');await git('fetch','--no-tags','--no-recurse-submodules',remote,`refs/heads/${targetRef}`);
   const head=(await git('rev-parse','FETCH_HEAD')).toString().trim();if(head!==ref.object.sha)throw new Error('RELEASE_STATE_MOVED');
   await git('update-ref',`refs/heads/${targetRef}`,head);
@@ -163,7 +164,7 @@ export async function fetchState(root,repository,token,targetRef='steward/releas
       await git('update-ref','refs/heads/steward/governance-state',actual);
     }
   }
-  const snapshot=await readReleaseRecords({directory,targetRef,repositoryId:repository.id,includeHistory,maintenanceOnly:centralFirstUse&&targetRef==='steward/release-state'});
+  const snapshot=await atStep('decode-state-history',()=>readReleaseRecords({directory,targetRef,repositoryId:repository.id,includeHistory,maintenanceOnly:centralFirstUse&&targetRef==='steward/release-state'}));
   const lastServedAt=(await git('show','-s','--format=%cI',head)).toString().trim();
   const readBytes=async path=>git('show',`${head}:${path}`);
   return {directory,remote,io,snapshot,lastServedAt,readBytes};
