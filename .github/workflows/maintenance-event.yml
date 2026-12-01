@@ -1,6 +1,8 @@
 name: SPLRAD Steward / Central Maintenance
 run-name: Central maintenance ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
 on:
+  schedule:
+    - cron: '17 * * * *'
   workflow_run:
     workflows:
       - SPLRAD Steward / Sync Managed Files
@@ -44,7 +46,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           install_args: --locked
           cache: false
           env: false
@@ -86,7 +88,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           install_args: --locked
           cache: false
           env: false
@@ -100,3 +102,62 @@ jobs:
           STEWARD_APP_PRIVATE_KEY: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
           STEWARD_OFFICIAL_CANDIDATES_ENABLED: ${{ vars.STEWARD_OFFICIAL_CANDIDATES_ENABLED }}
         run: node scripts/candidate-draft-recovery.mjs
+  classification-retry:
+    if: >-
+      github.repository == 'splrad/steward' && github.repository_id == '1296724484' &&
+      github.ref == 'refs/heads/main' && github.workflow_sha == github.sha &&
+      (github.event_name == 'schedule' || (github.event.workflow_run.repository.id == 1296724484 && github.event.workflow_run.head_repository.id == 1296724484 &&
+      github.event.workflow_run.workflow_id == 408662199 && github.event.workflow_run.path == '.github/workflows/governance-promotion.yml' &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha &&
+      github.event.workflow_run.conclusion == 'success'))
+    concurrency:
+      group: steward-deferred-classifications
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment:
+      name: steward-release-notes
+      deployment: false
+    env:
+      MISE_ENABLE_TOOLS: node,npm:npm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        env:
+          MISE_SAFE: '1'
+          MISE_NODE_COMPILE: 'false'
+        with:
+          version: 2026.12.0
+          install_args: --locked
+          cache: false
+          env: false
+          persist_github_token: false
+      - name: Install locked controller dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Issue steward-model-jobs retry token
+        id: pending
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liuSr0qd4WLJdZhH
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: splrad
+          repositories: steward-model-jobs
+          permission-checks: write
+      - name: Issue steward retry token
+        id: dispatch
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liuSr0qd4WLJdZhH
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: splrad
+          repositories: steward
+          permission-actions: write
+      - name: Resume deferred PR classifications
+        env:
+          PRIVATE_CHECKS_TOKEN: ${{ steps.pending.outputs.token }}
+          CENTRAL_DISPATCH_TOKEN: ${{ steps.dispatch.outputs.token }}
+        run: |
+          node --input-type=module -e "import {resumeClassifications} from './scripts/subscription-model.mjs'; await resumeClassifications(process.env.PRIVATE_CHECKS_TOKEN, process.env.CENTRAL_DISPATCH_TOKEN)"

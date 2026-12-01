@@ -18,7 +18,7 @@ export { collectContentInput, contentWireInput, generateOfficialCandidateNotes, 
 export { copilotReleaseClient } from './copilot-release-client.js';
 export { copilotQualityClient } from './copilot-quality-client.js';
 export { collectQualitySources, qualityPages, translateQualitySources, publishQualityCheck, serviceQualityPullRequest } from './quality-language-summary.js';
-export { decodeQualityCache, reconcileQualitySources, renderQualitySummary } from '../../core/src/quality-language-summary.js';
+export { qualityBatchInput, validateQualityOutput, decodeQualityCache, reconcileQualitySources, renderQualitySummary } from '../../core/src/quality-language-summary.js';
 export { decodeCandidateArchive, decodeCandidateDocument } from '../../core/src/release-candidate-record.js';
 export { splitContentText, releaseAffectedUnitIds, archivedOutputContract, contentOutputSchema, verifyContentAttemptReceipts } from '../../core/src/release-content.js';
 export { candidateBaseUnchanged } from './release-git-input.js';

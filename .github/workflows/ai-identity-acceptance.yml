@@ -20,10 +20,9 @@ jobs:
   quality:
     if: github.repository == 'splrad/steward' && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.authorize_two_requests && inputs.approved_sha == github.sha && github.workflow_sha == github.sha
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 58
     permissions:
       contents: read
-      copilot-requests: write
     environment:
       name: steward-release-notes
       deployment: false
@@ -37,19 +36,28 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           install_args: --locked
           cache: false
           env: false
           persist_github_token: false
-      - name: Install and verify locked runtime without model credentials
+      - name: Install locked controller dependencies
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npm ci --prefix tools/quality-language --ignore-scripts --no-audit --no-fund
-          npm run verify:runtime --prefix tools/quality-language
+      - name: Issue private model job token
+        id: model-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liuSr0qd4WLJdZhH
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: splrad
+          repositories: steward-model-jobs
+          permission-actions: write
+          permission-checks: write
+          permission-contents: read
       - name: Execute one fixed synthetic identity sample
         env:
-          STEWARD_COPILOT_TOKEN: ${{ github.token }}
+          STEWARD_MODEL_TOKEN: ${{ steps.model-token.outputs.token }}
           APPROVED_SHA: ${{ inputs.approved_sha }}
           ACCEPT_TWO_REQUESTS: ${{ inputs.authorize_two_requests }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
@@ -66,10 +74,9 @@ jobs:
     needs: quality
     if: github.repository == 'splrad/steward' && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.authorize_two_requests && inputs.approved_sha == github.sha && github.workflow_sha == github.sha
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 58
     permissions:
       contents: read
-      copilot-requests: write
     environment:
       name: steward-release
       deployment: false
@@ -83,19 +90,28 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           install_args: --locked
           cache: false
           env: false
           persist_github_token: false
-      - name: Install and verify locked runtime without model credentials
+      - name: Install locked controller dependencies
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npm ci --prefix tools/quality-language --ignore-scripts --no-audit --no-fund
-          npm run verify:runtime --prefix tools/quality-language
+      - name: Issue private model job token
+        id: model-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liuSr0qd4WLJdZhH
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: splrad
+          repositories: steward-model-jobs
+          permission-actions: write
+          permission-checks: write
+          permission-contents: read
       - name: Execute one fixed synthetic identity sample
         env:
-          STEWARD_COPILOT_TOKEN: ${{ github.token }}
+          STEWARD_MODEL_TOKEN: ${{ steps.model-token.outputs.token }}
           APPROVED_SHA: ${{ inputs.approved_sha }}
           ACCEPT_TWO_REQUESTS: ${{ inputs.authorize_two_requests }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}

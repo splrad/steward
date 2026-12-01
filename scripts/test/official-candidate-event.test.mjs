@@ -245,7 +245,7 @@ test('a native manual correction wins even when it lands inside the App label re
   }
 });
 
-test('App classifies the current PR, preserves manual changes and releases stale automatic labels on failure', async () => {
+test('App classifies the current PR, preserves manual changes and preserves automatic labels on failure', async () => {
   const repo = {id:17, full_name:product.name, owner:{id:302208797}, default_branch:'main'};
   const current = {...pr, head:{...pr.head,ref:'change'}, base:{...pr.base,sha:sourceSha}, changed_files:1,labels:[]};
   const target = impactTarget({action:'opened',repository:repo,pull_request:current});
@@ -283,7 +283,7 @@ test('App classifies the current PR, preserves manual changes and releases stale
   assert.equal(await classifyPull(target,{...io,readme:async()=>{current.title='changed during read';return 'Project';}},
     ()=>assert.fail('material changed before inference')),'superseded');
   current.title = title;
-  assert.equal(await classifyPull(target,{...io,readme:async()=>'  '},()=>assert.fail('no project context')),'eligible');
+  await assert.rejects(classifyPull(target,{...io,readme:async()=>'  '},()=>assert.fail('no project context')),/IMPACT_CLASSIFICATION_UNAVAILABLE/);
   assert.deepEqual(writes,[]);
   events=[{id:1,event:'unlabeled',actor:{id:9},label:{name:'Internal'}}];
   assert.equal(await classifyPull(target,io,()=>assert.fail()),'preserved');
@@ -297,9 +297,10 @@ test('App classifies the current PR, preserves manual changes and releases stale
   assert.deepEqual(writes,[]);
   events[0].actor.id=authorId;
   await assert.rejects(classifyPull(target,io,async()=>{throw Error('provider unavailable')}),/IMPACT_CLASSIFICATION_UNAVAILABLE/);
-  assert.deepEqual(writes,['remove']);
-  writes=[];
-  assert.equal(await classifyPull(target,{...io,files:async()=>[]},()=>assert.fail()),'eligible');
+  assert.deepEqual(writes,[]);
+  await assert.rejects(classifyPull(target,{...io,files:async()=>[]},()=>assert.fail()),/IMPACT_CLASSIFICATION_UNAVAILABLE/);
+  assert.deepEqual(writes,[]);
+  assert.equal(await classifyPull(target,io,async()=>({text:JSON.stringify({decision:'eligible',reason:'Product change'})})),'eligible');
   assert.deepEqual(writes,['remove']);
   writes=[];
   assert.equal(await classifyPull(target,io,async input=>{
@@ -364,17 +365,17 @@ test('requires the official switch and the native product declaration to select 
   assert.deepEqual(maintenance.jobs['candidate-draft'].env, { MISE_ENABLE_TOOLS: 'node,npm:npm' });
   const steps = workflow.jobs.event.steps;
   assert.equal(steps.find(step => step.id === 'candidate-token').if, "steps.check.outputs.mode == 'write'");
-  assert.equal(workflow.jobs.event.permissions['copilot-requests'], 'write');
+  assert.equal(workflow.jobs.event.permissions['copilot-requests'], undefined);
   const secretSteps = steps.filter(step => /secrets\./.test(JSON.stringify(step)));
-  assert.deepEqual(secretSteps.map(step => step.id), ['product', 'compute', 'check', 'candidate-token', undefined]);
+  assert.deepEqual(secretSteps.map(step => step.id), ['product', 'compute', 'model-token', 'check', 'candidate-token', undefined]);
   for (const step of secretSteps) assert.deepEqual(JSON.stringify(step).match(/secrets\.[A-Z_0-9]+/g), ['secrets.STEWARD_APP_PRIVATE_KEY']);
   const centralReads = steps.filter(step => step.env?.STEWARD_CENTRAL_TOKEN);
   assert.deepEqual(centralReads.map(step => step.run.split(' ').at(-1)), ['identify', 'prepare', 'check', 'write']);
   for (const step of centralReads) assert.equal(step.env.STEWARD_CENTRAL_TOKEN, '${{ github.token }}');
   assert.ok(!steps.some(step => /release-please-action/.test(step.uses ?? '')));
-  const model = steps.filter(step => step.env?.STEWARD_COPILOT_TOKEN);
+  const model = steps.filter(step => step.env?.STEWARD_MODEL_TOKEN);
   assert.equal(model.length, 1);
-  assert.deepEqual(model[0].env, { STEWARD_COPILOT_TOKEN: '${{ github.token }}' });
+  assert.deepEqual(model[0].env, { STEWARD_MODEL_TOKEN: '${{ steps.model-token.outputs.token }}' });
   assert.equal(model[0].if, "steps.compute.outputs.mode == 'draft'");
 });
 

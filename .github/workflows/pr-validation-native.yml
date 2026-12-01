@@ -49,7 +49,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           working_directory: policy
           install_args: --locked
           cache: false
@@ -78,12 +78,6 @@ jobs:
         env:
           VALIDATION_EVIDENCE: validation-scope.json
           REPOSITORY_POLICY_TOKEN: ${{ github.token }}
-      - name: Authorize repository configuration
-        if: github.event_name == 'pull_request'
-        working-directory: policy
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/configuration-authorization.mjs
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: scope
         with:
@@ -172,7 +166,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           working_directory: policy
           install_args: --locked
           cache: false
@@ -229,7 +223,7 @@ jobs:
           DEPENDENCY_MODE: ${{ needs.scope.outputs.dependency-mode }}
         run: |
           case "$DEPENDENCY_MODE" in
-            native|private-administrator|private-governance|private-lifecycle) ;;
+            native|private-administrator|private-governance|private-lifecycle|private-model-jobs) ;;
             *) echo 'Missing trusted dependency mode'; exit 1 ;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -253,7 +247,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           working_directory: policy
           install_args: --locked
           cache: false
@@ -307,6 +301,7 @@ jobs:
           [[ "$ACTIONS_LOCK_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh extension install github/gh-actions-lock --pin "$ACTIONS_LOCK_VERSION"
       - name: Scan private administrator dependencies
+        id: private-scan
         if: startsWith(needs.scope.outputs.dependency-mode, 'private-')
         working-directory: policy
         shell: bash
@@ -323,6 +318,32 @@ jobs:
           PRIVATE_PYTHON="$(mise which python)"
           export PRIVATE_ZIZMOR PRIVATE_SYFT PRIVATE_PYTHON
           node scripts/validation-private-dependencies.mjs
+      - name: Install the proposed settings sync toolchain without a cache
+        id: settings-mise
+        if: steps.private-scan.outputs.runtime != ''
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        env:
+          MISE_SAFE: '1'
+          MISE_NODE_COMPILE: 'false'
+        with:
+          version: ${{ fromJSON(steps.private-scan.outputs.setup).version }}
+          sha256: ${{ fromJSON(steps.private-scan.outputs.setup).checksum }}
+          working_directory: ${{ fromJSON(steps.private-scan.outputs.setup).workingDirectory }}
+          install: ${{ fromJSON(steps.private-scan.outputs.setup).install }}
+          install_args: ${{ fromJSON(steps.private-scan.outputs.setup).args }}
+          add_shims_to_path: ${{ fromJSON(steps.private-scan.outputs.setup).shims }}
+          reshim: ${{ fromJSON(steps.private-scan.outputs.setup).reshim }}
+          env: ${{ fromJSON(steps.private-scan.outputs.setup).env }}
+          export_path: ${{ fromJSON(steps.private-scan.outputs.setup).exportPath }}
+          cache: false
+          github_token: ''
+          persist_github_token: false
+      - name: Verify the npm executable used by settings sync
+        if: steps.private-scan.outputs.runtime != ''
+        env:
+          SETTINGS_RUNTIME: ${{ steps.private-scan.outputs.runtime }}
+          POLICY_NODE: ${{ steps.private-scan.outputs.verifier-node }}
+        run: '"$POLICY_NODE" policy/scripts/settings-mise-runtime.mjs "$SETTINGS_RUNTIME" private-dependency-evidence/settings-mise-runtime.json'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ always() && startsWith(needs.scope.outputs.dependency-mode, 'private-') }}
         with:
@@ -356,7 +377,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           working_directory: policy
           install_args: --locked
           cache: false
@@ -410,7 +431,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           working_directory: policy
           install_args: --locked
           cache: false

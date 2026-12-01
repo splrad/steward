@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import apiVersion from '../config/github-api.json' with { type: 'json' };
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { candidateBaseUnchanged, copilotReleaseClient, NativeEvidenceReader, nativeEvidenceTransport, nativeReleaseApp } from '../packages/runner/dist/index.js';
+import { subscriptionClient } from './subscription-model.mjs';
+import { candidateBaseUnchanged, NativeEvidenceReader, nativeEvidenceTransport, nativeReleaseApp } from '../packages/runner/dist/index.js';
 import { entryGuard } from './bounded-release-entry.mjs';
 import { fetchState, releaseParticipation } from './release-coordinator.mjs';
 import { assertReleaseUnpaused, releaseIsPaused } from './release-pause-policy.mjs';
@@ -18,7 +19,6 @@ import { bodyDigest, candidateBaseline, computeOfficialCandidate, defaultHead, d
 const central = 'splrad/steward';
 const botId = 301115370;
 const botIdentity = { name: 'splrad-steward[bot]', email: '301115370+splrad-steward[bot]@users.noreply.github.com' };
-const controllerDirectory = fileURLToPath(new URL('../', import.meta.url));
 const templatePath = new URL('../templates/repository/.github/release-template.md.mustache', import.meta.url);
 const validSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 const positive = value => Number.isSafeInteger(value) && value > 0;
@@ -304,9 +304,9 @@ export async function main(stage, env = process.env) {
   const { roundId, candidate } = plan;
   if (stage === 'generate') {
     const template = await readFile(templatePath, 'utf8');
-    const client = copilotReleaseClient(controllerDirectory, env.STEWARD_COPILOT_TOKEN ?? '');
+    const client = subscriptionClient(env.STEWARD_MODEL_TOKEN);
     return write('draft', await draftOfficialCandidate({
-      roundId, candidate, context: plan.evidence, product, sourceSha: plan.evidenceSourceSha, template, call: client.call,
+      roundId, candidate, context: plan.evidence, product, sourceSha: plan.evidenceSourceSha, template, call: input=>client.call('release',input),
       creationRange: plan.creationRange, pullNumber: plan.pullNumber, controllerSha: identity.controllerSha,
     }));
   }

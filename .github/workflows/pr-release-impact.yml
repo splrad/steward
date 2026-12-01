@@ -3,25 +3,24 @@ on:
   workflow_dispatch:
     inputs:
       delivery:
+        description: 'App delivery or retry reference, or steward-pr-N for owner recovery'
         required: true
         type: string
       group:
-        required: true
+        required: false
         type: string
 permissions: {}
-concurrency:
-  group: pr-release-impact-${{ inputs.group }}
-  cancel-in-progress: false
 jobs:
-  classify:
+  resolve:
+    outputs:
+      lane: ${{ steps.scope.outputs.lane }}
     env:
       MISE_ENABLE_TOOLS: node,npm:npm
-    if: github.actor_id == '301115370' && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha
+    if: (github.actor_id == '301115370' || (github.actor_id == '44151430' && startsWith(inputs.delivery, 'steward-pr-'))) && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
-      copilot-requests: write
     environment:
       name: steward-release-notes
       deployment: false
@@ -35,18 +34,79 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.11.15
+          version: 2026.12.0
           install_args: --locked
           cache: false
           env: false
           persist_github_token: false
-      - name: Install the trusted controller and Copilot runtime
+      - name: Install the trusted controller
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npm ci --prefix tools/quality-language --ignore-scripts --no-audit --no-fund
-          npm run verify:runtime --prefix tools/quality-language
+      - name: Issue private model job token
+        id: model-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liuSr0qd4WLJdZhH
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: splrad
+          repositories: steward-model-jobs
+          permission-checks: read
+      - name: Resolve the private PR queue
+        id: scope
+        env:
+          STEWARD_CENTRAL_TOKEN: ${{ github.token }}
+          STEWARD_APP_PRIVATE_KEY: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          STEWARD_MODEL_TOKEN: ${{ steps.model-token.outputs.token }}
+        run: node scripts/pr-release-impact.mjs resolve
+  classify:
+    needs: resolve
+    concurrency:
+      group: pr-release-impact-${{ needs.resolve.outputs.lane }}
+      queue: max
+      cancel-in-progress: false
+    env:
+      MISE_ENABLE_TOOLS: node,npm:npm
+    if: needs.resolve.outputs.lane != '' && (github.actor_id == '301115370' || (github.actor_id == '44151430' && startsWith(inputs.delivery, 'steward-pr-'))) && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha
+    runs-on: ubuntu-26.04
+    timeout-minutes: 58
+    permissions:
+      contents: read
+    environment:
+      name: steward-release-notes
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        env:
+          MISE_SAFE: '1'
+          MISE_NODE_COMPILE: 'false'
+        with:
+          version: 2026.12.0
+          install_args: --locked
+          cache: false
+          env: false
+          persist_github_token: false
+      - name: Install the trusted controller
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Issue private model job token
+        id: model-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liuSr0qd4WLJdZhH
+          private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          owner: splrad
+          repositories: steward-model-jobs
+          permission-actions: write
+          permission-checks: write
+          permission-contents: read
       - name: Classify the current pull request
         env:
+          IMPACT_LANE: ${{ needs.resolve.outputs.lane }}
+          STEWARD_CENTRAL_TOKEN: ${{ github.token }}
           STEWARD_APP_PRIVATE_KEY: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
-          STEWARD_COPILOT_TOKEN: ${{ github.token }}
+          STEWARD_MODEL_TOKEN: ${{ steps.model-token.outputs.token }}
         run: node scripts/pr-release-impact.mjs
