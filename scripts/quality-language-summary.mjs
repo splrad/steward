@@ -139,15 +139,15 @@ export async function main() {
         async write(source,body) {
           return app.forRepository(target.id,async credential=>{
             const github=new Octokit({auth:credential,log:{debug(){},info(){},warn(){},error(){}}});
-            const {node}=await github.graphql('query($id:ID!){node(id:$id){... on IssueComment{body viewerCanUpdate lastEditor{login}}}}',{id:source.node_id});
+            const {node}=await github.graphql('query($id:ID!){node(id:$id){... on IssueComment{body viewerCanUpdate editor{login}}}}',{id:source.node_id});
             check(node?.viewerCanUpdate,'COVERAGE_COMMENT_PERMISSION');
-            if(node.body!==source.body || (node.lastEditor && node.lastEditor.login!=='github-code-quality')) return false;
+            if(node.body!==source.body || (node.editor && node.editor.login!=='github-code-quality')) return false;
             const [owner,repo]=target.repository.split('/');
             const fresh=await github.rest.issues.getComment({owner,repo,comment_id:source.id});
             if(fresh.data.body!==source.body || fresh.data.updated_at!==source.updated_at) return false;
             const etag=fresh.headers.etag;
             await github.rest.issues.updateComment({owner,repo,comment_id:source.id,body,
-              headers:{'x-github-api-version':apiVersion.version,...(etag?{'if-match':etag}:{})}});
+              headers:{'x-github-api-version':apiVersion.version,...(etag && !etag.startsWith('W/')?{'if-match':etag}:{})}});
             return true;
           },'coverage-comment');
         }});
