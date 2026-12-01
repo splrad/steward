@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {appendFile,mkdtemp,readFile,writeFile} from 'node:fs/promises';
+import {appendFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import consumers from '../config/governance/controller-update-consumers.json' with {type:'json'};
@@ -55,50 +55,27 @@ export function recoveredController(receipt,env) {
   return receipt.sha;
 }
 
-export async function lockProductController(env, command=execFileSync) {
+async function readPriorSelection(env,run) {
+  const {NativeEvidenceReader,nativeEvidenceTransport,recordedProductController}=await import('../packages/runner/dist/index.js');
+  const reader=new NativeEvidenceReader(nativeEvidenceTransport(env.GH_TOKEN),env.GITHUB_REPOSITORY);
+  return recordedProductController(reader,run);
+}
+
+export async function lockProductController(env, command=execFileSync, readSelection=readPriorSelection) {
   const id = Number(env.GITHUB_REPOSITORY_ID), runId=env.GITHUB_RUN_ID;
   const entry = consumers.find(record => record.id === id && record.repository === env.GITHUB_REPOSITORY);
   if (!entry || !/^[1-9][0-9]*$/.test(runId)) throw Error('PRODUCT_CONTROLLER_REGISTRATION');
   const promoted=command('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   if (env.FROZEN_SHA && env.GITHUB_ACTOR_ID!=='301115370') throw Error('PRODUCT_CONTROLLER_DISPATCH');
   const receiptPath=join(env.RUNNER_TEMP,'controller-receipt.json');
-  const api=path=>JSON.parse(command('gh',['api','repos/'+entry.repository+'/actions/runs/'+runId+'/'+path],{encoding:'utf8'}));
   let selected = env.FROZEN_SHA || consumerController(id,promoted);
   let record = true;
   if (env.GITHUB_RUN_ATTEMPT !== '1') {
-    const name='steward-controller-'+runId;
-    const list=api('artifacts?name='+name);
-    let producer;
-    for (let attempt=1;attempt<Number(env.GITHUB_RUN_ATTEMPT);attempt++) {
-      for(let page=1;;page++) {
-        const {jobs}=api('attempts/'+attempt+'/jobs?per_page=100&page='+page);
-        for (const job of jobs) {
-          if (job.name!=='controller / Resolve product controller' || job.conclusion!=='success' ||
-            !job.steps?.some(step=>step.name==='Record selected controller for this run' && step.conclusion==='success')) continue;
-          if (producer || String(job.run_id)!==runId || job.run_attempt!==attempt || !Number.isSafeInteger(job.id))
-            throw Error('PRODUCT_CONTROLLER_RECEIPT');
-          producer=job;
-        }
-        if (jobs.length<100) break;
-      }
-    }
-    if (producer) {
-      const artifact=list.artifacts?.[0];
-      if (list.total_count!==1 || artifact?.name!==name || artifact.expired || !Number.isSafeInteger(artifact.id) ||
-        String(artifact.workflow_run?.id)!==runId || !/^sha256:[a-f0-9]{64}$/.test(artifact.digest)) throw Error('PRODUCT_CONTROLLER_RECEIPT');
-      // The pinned upload action records the immutable artifact ID in the producing job's own log.
-      const log=command('gh',['api','--allow-escape-sequences','repos/'+entry.repository+'/actions/jobs/'+producer.id+'/logs'],{encoding:'utf8'});
-      const lines=log.split(/\r?\n/);
-      const url='Artifact download URL: https://github.com/'+entry.repository+'/actions/runs/'+runId+'/artifacts/'+artifact.id;
-      if (!lines.some(line=>line.endsWith(' '+url))) throw Error('PRODUCT_CONTROLLER_RECEIPT');
-      const directory=await mkdtemp(join(env.RUNNER_TEMP,'controller-recovery-'));
-      command('gh',['run','download',runId,'--repo',entry.repository,'--name',name,'--dir',directory]);
-      selected=recoveredController(JSON.parse(await readFile(join(directory,'controller-receipt.json'),'utf8')),env);
-      if (!lines.some(line=>line.endsWith(' Steward selected controller '+selected))) throw Error('PRODUCT_CONTROLLER_RECEIPT');
+    const previous=await readSelection(env,{repositoryId:id,id:Number(runId),headSha:env.GITHUB_SHA,runAttempt:Number(env.GITHUB_RUN_ATTEMPT)-1});
+    if(previous!==null) {
+      if(!valid(previous) || (env.FROZEN_SHA && previous!==env.FROZEN_SHA))throw Error('PRODUCT_CONTROLLER_RECEIPT');
+      selected=previous;
       record=false;
-    } else {
-      // A failed first selection may retry. A receipt from another job cannot bootstrap recovery.
-      if (list.total_count!==0) throw Error('PRODUCT_CONTROLLER_RECEIPT');
     }
   }
   if (!valid(selected)) throw Error('PRODUCT_CONTROLLER_VERSION');
