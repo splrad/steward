@@ -107,7 +107,7 @@ for (const prior of [true, false]) test('formats and resumes the verified ' + (p
   Object.assign(f.draft,{name:'v1.2.3',body:native});
   let writes=0;
   const command=async args=>{
-    assert.deepEqual(args,['api','--method','PATCH','repos/splrad/Example/releases/2','-f','name='+title,'-f','body='+notes]);
+    assert.deepEqual(args,['api','--method','PATCH','repos/splrad/Example/releases/2','-f','tag_name=v1.2.3','-f','name='+title,'-f','body='+notes]);
     Object.assign(f.draft,{name:title,body:notes});
     writes++;
     throw Error('response lost');

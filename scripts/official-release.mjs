@@ -316,7 +316,7 @@ async function presentOfficialDraft(approval, token, previous, output, dependenc
     const name = officialReleaseTitle(approval.repository, approval.tag);
     try {
       await command(['api', '--method', 'PATCH', `repos/${approval.repository}/releases/${draft.releaseId}`,
-        '-f', 'name=' + name, '-f', 'body=' + previous.body], token);
+        '-f', 'tag_name=' + approval.tag, '-f', 'name=' + name, '-f', 'body=' + previous.body], token);
     } catch { /* Confirm the stored draft even if the response was lost. */ }
   }
   const readPresented = async () => {
