@@ -90,7 +90,7 @@ export async function sourceOptions(reader,repository,controllerSha,appBotId) {
 }
 
 /** Fixed product Pages consumer. Records and API writes remain in this repository; no release cycle mutation. */
-export async function servicePages({io,repository,store,coordinator,appBotId,token,completion,readPolicy},ports={}) {
+export async function servicePages({io,repository,store,coordinator,appBotId,token,completion,readPolicy,centralReader},ports={}) {
   // The trusted caller selects the enrolled repository. A completion cannot select a different one.
   if(completion!==undefined)check(completion&&completion.repositoryId===repository.id&&positive(completion.workflowId)
     &&positive(completion.runId)&&positive(completion.attempt),'COMPLETION_IDENTITY');
@@ -131,11 +131,11 @@ export async function servicePages({io,repository,store,coordinator,appBotId,tok
     if(!options.mode)return {status:'DISABLED'};
     return currentPagesSource({...options,publicOnly:completion!==undefined},{
       selectedController:async()=>{
-        const central=new NativeEvidenceReader(io,'splrad/steward');
-        const ref=await central.json('git/ref/heads/steward/validated-controller');
+        const ref=await centralReader.json('git/ref/heads/steward/validated-controller');
         check(ref.ref==='refs/heads/steward/validated-controller' && ref.object?.type==='commit'
           && /^[a-f0-9]{40}$/.test(ref.object.sha),'CONTROLLER_SOURCE');
-        const records=JSON.parse((await pagesContent(central,'config/governance/controller-update-consumers.json',ref.object.sha)).toString());
+        const records=JSON.parse((await pagesContent(centralReader,'config/governance/controller-update-consumers.json',ref.object.sha)).toString());
+        check(records.some(record=>record.id===repository.id && record.repository===repository.full_name),'CONTROLLER_REGISTRATION');
         return consumerController(repository.id,ref.object.sha,records);
       },
       verifyRelease:input=>verifyPagesRelease(input,{gh:args=>nativeGhCommand(args,token),download:nativeReleaseDownload(token)})});
