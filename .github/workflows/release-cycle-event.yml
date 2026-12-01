@@ -162,3 +162,7 @@ jobs:
           path: result.json
           if-no-files-found: error
           retention-days: 90
+      - name: Check the draft delivery outcome
+        env:
+          DELIVERY_SELECTED: ${{ steps.official_delivery.outputs.selected }}
+        run: node scripts/release-cycle-event.mjs check-draft

@@ -307,7 +307,7 @@ export async function main(env=process.env) {
     }
     await cycleStage('RESULT_WRITE',async()=>{
       await writeFile('result.json',JSON.stringify({schemaVersion:1,requestKey,producer,event,status:result.status,reason:result.reason??null,
-        cycleId:result.cycleId??null,publishInvoked:result.publishInvoked===true,...(result.draft?{draft:result.draft}:{})})+'\n',{flag:'wx'});
+        cycleId:result.cycleId??null,...(result.blockingCycleId?{blockingCycleId:result.blockingCycleId}:{}),publishInvoked:result.publishInvoked===true,...(result.draft?{draft:result.draft}:{})})+'\n',{flag:'wx'});
       if(result.status==='DRAFT_READY'&&env.GITHUB_STEP_SUMMARY) {
         const {url,tag,sourceSha,runId,attempt,releaseId,assets}=result.draft;
         await appendFile(env.GITHUB_STEP_SUMMARY,[
@@ -379,5 +379,14 @@ export function publicCycleError(error) {
   }
   return isPublicCode(error?.message)?error.message:'CYCLE_EVENT_STOPPED';
 }
-if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
+export function checkDraftDelivery(result, selected) {
+  if(result.reason==='PUBLICATION_WRITE_UNRECONCILED' || selected && result.status!=='DRAFT_READY' && !(result.status==='OBSERVED' && result.reason==='FORMAL_RELEASES_VERIFIED')) {
+    throw Error('发行草稿附件尚未确认就绪。'+(result.reason??result.status)
+      +(result.blockingCycleId?'，待核对的发行周期 '+result.blockingCycleId:''));
+  }
+}
+
+if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href && process.argv[2]==='check-draft') {
+  checkDraftDelivery(JSON.parse(await readFile('result.json','utf8')),process.env.DELIVERY_SELECTED==='true');
+} else if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
   cycleStage('ENTRY',()=>main()).catch(error=>{console.error(publicCycleError(error));process.exitCode=1;});

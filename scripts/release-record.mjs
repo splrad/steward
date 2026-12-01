@@ -10,7 +10,7 @@ import { Octokit } from '@octokit/rest';
 import { completeNativeRuleParameters } from './native-rule-parameters.mjs';
 import { githubUnits, decodeReleaseRecord, decodeStateFile, stateRecordOwner, assertRepositoryWrite, isolatedBuildEnvironment, decodeBuildJson, assertMaintenanceProgress, assertPagesProgress,
   inspectNativeCycle, recoverNativeCycle, archiveFile, nativeReadFile, nativeEvidenceTransport,
-  dispatchNativeRun, prepareBuildDispatch, defaultBuildWorkflow, dispatchWorkflow, encodeRepositoryPath, verifyDispatchWorkflow, inspectPublications, invokePublication, inspectCycleHistory, verifyFrozenReceipts, completionFile, decodeCompletionArchive, mergedBuildCycle,
+  dispatchNativeRun, prepareBuildDispatch, defaultBuildWorkflow, dispatchWorkflow, encodeRepositoryPath, verifyDispatchWorkflow, inspectPublications, invokePublication, inspectCycleHistory, verifyFrozenReceipts, completionFile, publicationAlreadyCompleted, decodeCompletionArchive, mergedBuildCycle,
   pipelinePreparePublication, readCycleDelivery, prepareNormalizedDelivery, NativeGitHubRelease, nativeGhCommand, nativeReleaseDownload, verifyOfficialPublicationProof, NativeEvidenceReader, nativeRunFact,
   publicationManifestDigest,sameWorkflowDelivery,prepareWorkflowChannelReceipts,selectWorkflowGithubDelivery,
   retainedChannelObservations, observeNativeChannels, readChannelSourceRejections, selectChannelDispatch, prepareChannelDispatch, channelTargetsDigest, verifyChannelResult, verifyContinuationReleases, evaluateCompletion } from '../packages/runner/dist/index.js';
@@ -1288,13 +1288,15 @@ export async function releaseCommand(command,request,{token,io=nativeEvidenceTra
       if(other.officialRelease&&draftReadyResult(snapshot,other))continue;
       const records=snapshot.domainRecords.filter(record=>record.path.startsWith('evidence/publication/')&&record.value.cycleId===other.id);
       if(!other.publications.length&&!records.length)continue;
-      const facts=await inspectPublications({repository:request.repository,repositoryId:request.repositoryId,appBotId:request.appBotId,cycle:other},records,io,centralIo,now());
-      if(!facts.native.complete||facts.missing.length)return {status:'UNKNOWN',reason:'PUBLICATION_WRITE_UNRECONCILED',publishInvoked:false};
+      const context={repository:request.repository,repositoryId:request.repositoryId,appBotId:request.appBotId,cycle:other};
+      if(publicationAlreadyCompleted(context,snapshot.domainRecords,records))continue;
+      const facts=await inspectPublications(context,records,io,centralIo,now());
+      if(!facts.native.complete||facts.missing.length)return {status:'UNKNOWN',reason:'PUBLICATION_WRITE_UNRECONCILED',blockingCycleId:other.id,publishInvoked:false};
       if(facts.native.attempts.some(item=>item.status!=='completed'&&item.invocations.some(inv=>inv.evidence.outcome!=='EFFECT_CONFIRMED')))
         return wait('PUBLICATION_IN_FLIGHT');
       const outcomes=[...facts.native.attempts,...(facts.archived??[]).map(item=>item.attempt)].flatMap(item=>item.invocations.map(inv=>inv.evidence.outcome));
       if(outcomes.some(value=>value===null||value==='UNKNOWN'||value==='FACT_CONFLICT'))
-        return {status:'UNKNOWN',reason:'PUBLICATION_WRITE_UNRECONCILED',publishInvoked:false};
+        return {status:'UNKNOWN',reason:'PUBLICATION_WRITE_UNRECONCILED',blockingCycleId:other.id,publishInvoked:false};
 
     }
 

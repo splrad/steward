@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {expect,it} from 'vitest';
-import {inspectCycleHistory,type HistorySnapshot} from '../src/release-history.js';
+import {completionFile,inspectCycleHistory,publicationAlreadyCompleted,type HistorySnapshot} from '../src/release-history.js';
 import {archiveFile,nativeRequestIdentity,nativeRunFact} from '../src/native-release-evidence.js';
 import {evidenceFixture,S,C,D,NOW,digest} from './native-evidence-fixture.js';
 import type {CycleCompletionFact} from '../../core/src/release-history.js';
@@ -32,6 +32,24 @@ function fixture() {
   }};
   return {snapshot,fact,pr,io,calls,setMoved:()=>{moving=true;},setDenied:()=>{denied=true;}};
 }
+it('uses matching protected completion evidence only while it covers all historical publication writes',()=>{
+  const {snapshot,fact}=fixture(),cycle=snapshot.cycles[0]!.value;
+  const context={repository:snapshot.repository,repositoryId:snapshot.repositoryId,appBotId:snapshot.appBotId,cycle};
+  const raw={path:'evidence/publication/'+digest('raw')+'.json',commit:D,content:'raw',value:{observedAt:NOW}};
+  const value={schemaVersion:1 as const,repositoryId:snapshot.repositoryId,cycleId:cycle.id,source:fact.source,observation:fact.observation,
+    provenance:[{path:raw.path,digest:digest('raw'),observedAt:NOW,sourceUrl:'https://api.github.com/repos/example/product'}]};
+  const archive={...completionFile(value),value,commit:D};
+  const records=[archive,raw],check=()=>publicationAlreadyCompleted(context,records,[raw]);
+  expect(check()).toBe(false);
+  cycle.completedEvidencePath=archive.path;
+  expect(check()).toBe(true);
+  expect(publicationAlreadyCompleted(context,[archive],[raw])).toBe(false);
+  raw.value.observedAt='2027-01-01T00:00:00Z';
+  expect(check()).toBe(false);
+  raw.value.observedAt=NOW;
+  cycle.units[0]!.assets[0]!.size++;
+  expect(check()).toBe(false);
+});
 it('covers more than two hundred closed PRs and commit-associated PRs before evaluating completion',async()=>{
   const f=fixture(),result=await inspectCycleHistory(f.snapshot,f.io,NOW,async()=>f.fact,undefined,async()=>true);
   expect(result.result).toBe('PASS');expect(result.discovered).toHaveLength(1);expect(f.calls.filter(path=>path.includes('state=closed'))).toHaveLength(3);
