@@ -15,19 +15,22 @@ const anchor = '93e8eaa278419b8b9b5ba7178f1f1317b7f91882';
 const model = 'gpt-6.2-sol';
 const workerTests = {id:435581626, path:'.github/workflows/test.yml'};
 const run = promisify(execFile);
+const reportedModel = value => typeof value === 'string' && value.trim() === value &&
+  value.length > 0 && value.length <= 256 && !/[\x00-\x1f\x7f]/.test(value);
 
 export function readModelResult(report, {key,digest,purpose}) {
-  if (report.key !== key || report.digest !== digest || report.purpose !== purpose || report.model !== model ||
-      report.effort !== (purpose === 'quality' ? 'low':'medium')) throw Error('RESPONSE_UNKNOWN');
+  if (report.key !== key || report.digest !== digest || report.purpose !== purpose) throw Error('RESPONSE_UNKNOWN');
   // Older workers only used the subscription and did not record a provider.
   const provider = report.provider === undefined ? 'chatgpt' : report.provider;
   if (!['chatgpt','copilot'].includes(provider) || (provider === 'copilot'
       ? report.fallbackReason !== 'SUBSCRIPTION_EXHAUSTED' : report.fallbackReason !== undefined)) throw Error('RESPONSE_UNKNOWN');
+  if (provider === 'chatgpt' && (report.model !== model ||
+      report.effort !== (purpose === 'quality' ? 'low':'medium'))) throw Error('RESPONSE_UNKNOWN');
   // Existing schedulers defer quota waits without consuming a generation attempt.
   if (provider === 'chatgpt' && report.status === 'RATE_LIMITED') throw Error('WAIT_QUOTA');
   if (['WAIT_AUTH','WAIT_QUOTA','CONTENT_CONTEXT_LIMIT'].includes(report.status)) throw Error(report.status);
-  if (report.status !== 'RETURNED' || typeof report.text !== 'string') throw Error('RESPONSE_UNKNOWN');
-  return {text:report.text,model,provider,usage:report.usage ?? null};
+  if (report.status !== 'RETURNED' || typeof report.text !== 'string' || !reportedModel(report.model)) throw Error('RESPONSE_UNKNOWN');
+  return {text:report.text,model:report.model,provider,usage:report.usage ?? null};
 }
 
 export function encodeInput(input) {
@@ -142,15 +145,19 @@ export async function cachedClassification(github, {input, scope, rules, force, 
     const latest=successes.reduce((a,b)=>a.id>b.id?a:b);
     const decision=latest.output?.summary;
     if (!['eligible','internal'].includes(decision)) throw Error('IMPACT_CACHE_RECORD');
-    const provider=latest.output?.text ?? 'chatgpt';
-    if (!['chatgpt','copilot'].includes(provider)) throw Error('IMPACT_CACHE_RECORD');
-    return {text:JSON.stringify({decision,reason:'Reused verified classification'}),model,provider};
+    const metadata=latest.output?.text;
+    // Previous successful checks contain only the decision from the fixed subscription model.
+    const identity=metadata ? JSON.parse(metadata) : {provider:'chatgpt',model};
+    if (!identity || !['chatgpt','copilot'].includes(identity.provider) || !reportedModel(identity.model) ||
+        (identity.provider==='chatgpt' && identity.model!==model)) throw Error('IMPACT_CACHE_RECORD');
+    return {text:JSON.stringify({decision,reason:'Reused verified classification'}),model:identity.model,provider:identity.provider};
   }
   const result = await infer();
   const {decision, reason} = JSON.parse(result.text);
   if (!['eligible','internal'].includes(decision) || typeof reason !== 'string' || !reason.trim()) throw Error('IMPACT_RESULT');
   await github.rest.checks.create({...repository, head_sha:anchor, name, external_id:receipt,
-    status:'completed', conclusion:'success', output:{title:'Verified PR classification',summary:decision,text:result.provider}});
+    status:'completed', conclusion:'success', output:{title:'Verified PR classification',summary:decision,
+      text:JSON.stringify({provider:result.provider,model:result.model})}});
   return result;
 }
 
