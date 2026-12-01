@@ -1,4 +1,4 @@
-import {cachedClassification} from '../subscription-model.mjs';
+import {cachedClassification,readModelResult} from '../subscription-model.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -1029,6 +1029,20 @@ test('reads back unknown candidate writes across Runs and preserves manual edits
   assert.deepEqual(phases, ['git/refs', 'pulls', 'issues/29/labels']);
 });
 
+test('all three private model receipts bind the source and only accept evidenced fallback',()=>{
+  for (const purpose of ['quality','classify','release']) {
+    const binding={key:'test-key',digest:'test-digest',purpose};
+    const primary={...binding,model:'gpt-6.2-sol',effort:purpose==='quality'?'low':'medium',status:'RETURNED',text:'{}'};
+    const fallback={...primary,provider:'copilot',fallbackReason:'SUBSCRIPTION_EXHAUSTED'};
+    assert.equal(readModelResult(primary,binding).provider,'chatgpt');
+    assert.equal(readModelResult(fallback,binding).provider,'copilot');
+    for (const change of [{key:'other'},{digest:'other'},{model:'other'},{fallbackReason:'RATE_LIMITED'},{provider:'other'}]) {
+      assert.throws(()=>readModelResult({...fallback,...change},binding),/RESPONSE_UNKNOWN/);
+    }
+    assert.throws(()=>readModelResult({...primary,status:'RATE_LIMITED'},binding),/WAIT_QUOTA/);
+  }
+});
+
 test('automatic PR classifications reuse successful decisions and manual reruns replace them only on success',async()=>{
   const records=[];
   const checks={
@@ -1038,9 +1052,10 @@ test('automatic PR classifications reuse successful decisions and manual reruns 
   const github={rest:{checks},paginate:async(method,query)=>(await method(query)).data.check_runs};
   const options={input:'same patch',scope:[1,2],delivery:'12345678-abcd-4321-9876-123456789012',rules:'a'.repeat(40)};
   let calls=0,decision='internal';
-  const infer=async()=>{calls++;return {text:JSON.stringify({decision,reason:'evidence'})};};
+  const infer=async()=>{calls++;return {text:JSON.stringify({decision,reason:'evidence'}),provider:'copilot'};};
   const run=async extra=>JSON.parse((await cachedClassification(github,{...options,infer,...extra})).text).decision;
   assert.equal(await run(),'internal');
+  assert.equal((await cachedClassification(github,{...options,infer})).provider,'copilot');
   decision='eligible';
   assert.equal(await run(),'internal');
   assert.equal(calls,1);
