@@ -1,6 +1,9 @@
-import {readFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import YAML from 'yaml';
-import {consumerController,recoveredController,publishedController,verifyProductRollbacks,resolverUse,resolvedPin} from './product-controller.mjs';
+import {consumerController,lockProductController,recoveredController,publishedController,verifyProductRollbacks,resolverUse,resolvedPin} from './product-controller.mjs';
 import {pagesDefinition} from './pages-runtime.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -218,4 +221,32 @@ test('current seeds resolve one controller and bind product delivery and Pages t
   const release=YAML.parse((await seed('steward-release-publish')).toString());
   assert.equal(release.jobs.delivery.name,'delivery/root');
   assert(release.jobs.delivery.steps.some(step=>step.id==='upload-github-release'));
+});
+
+test('the product entry selects the new promotion and recovers the previous run across runners',async t=>{
+  let current=sha(70),saved;
+  const command=(exe,args)=>{
+    if(exe==='git' && args[0]==='rev-parse') return current;
+    if(exe==='git' && args[0]==='ls-remote') return sha(70)+'\trefs/tags/controller-v70\n';
+    if(exe==='gh' && args[0]==='api') return JSON.stringify({total_count:1,artifacts:[{name:'steward-controller-17',expired:false}]});
+    assert.equal(args[1],'download');
+    writeFileSync(join(args.at(-1),'controller-receipt.json'),saved);
+  };
+  async function runner(runId,attempt,extra={}) {
+    const dir=await mkdtemp(join(tmpdir(),'product-controller-'));
+    t.after(()=>rm(dir,{recursive:true,force:true}));
+    const out=join(dir,'outputs');
+    await lockProductController({RUNNER_TEMP:dir,GITHUB_OUTPUT:out,GITHUB_REPOSITORY:'splrad/LayerScape',
+      GITHUB_REPOSITORY_ID:'1187527897',GITHUB_RUN_ID:runId,GITHUB_RUN_ATTEMPT:attempt,...extra},command);
+    return {dir,output:await readFile(out,'utf8')};
+  }
+  const first=await runner('17','1');
+  saved=await readFile(join(first.dir,'controller-receipt.json'),'utf8');
+  assert.equal(first.output,'sha='+sha(70)+'\nrecord=true\n');
+  current=sha(71);
+  assert.equal((await runner('18','1')).output,'sha='+current+'\nrecord=true\n');
+  assert.equal((await runner('17','2')).output,'sha='+sha(70)+'\nrecord=false\n');
+  assert.equal((await runner('19','1',{GITHUB_ACTOR_ID:'301115370',FROZEN_SHA:sha(70)})).output,first.output);
+  await assert.rejects(runner('19','1',{FROZEN_SHA:sha(70)}),/DISPATCH/);
+  await assert.rejects(runner('19','1',{GITHUB_ACTOR_ID:'301115370',FROZEN_SHA:sha(22)}),/UNPUBLISHED/);
 });

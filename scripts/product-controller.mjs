@@ -43,14 +43,14 @@ export function recoveredController(receipt,env) {
   return receipt.sha;
 }
 
-async function main(env) {
+export async function lockProductController(env, command=execFileSync) {
   const id = Number(env.GITHUB_REPOSITORY_ID), runId=env.GITHUB_RUN_ID;
   const entry = consumers.find(record => record.id === id && record.repository === env.GITHUB_REPOSITORY);
   if (!entry || !/^[1-9][0-9]*$/.test(runId)) throw Error('PRODUCT_CONTROLLER_REGISTRATION');
-  const promoted=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+  const promoted=command('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
   if (env.FROZEN_SHA && env.GITHUB_ACTOR_ID!=='301115370') throw Error('PRODUCT_CONTROLLER_DISPATCH');
   const receiptPath=join(env.RUNNER_TEMP,'controller-receipt.json');
-  const api=path=>JSON.parse(execFileSync('gh',['api','repos/'+entry.repository+'/actions/runs/'+runId+'/'+path],{encoding:'utf8'}));
+  const api=path=>JSON.parse(command('gh',['api','repos/'+entry.repository+'/actions/runs/'+runId+'/'+path],{encoding:'utf8'}));
   let selected = env.FROZEN_SHA || consumerController(id,promoted);
   let record = true;
   if (env.GITHUB_RUN_ATTEMPT !== '1') {
@@ -58,7 +58,7 @@ async function main(env) {
     const list=api('artifacts?name='+name);
     if (list.total_count===1 && list.artifacts[0]?.name===name && !list.artifacts[0].expired) {
       const directory=await mkdtemp(join(env.RUNNER_TEMP,'controller-recovery-'));
-      execFileSync('gh',['run','download',runId,'--repo',entry.repository,'--name',name,'--dir',directory]);
+      command('gh',['run','download',runId,'--repo',entry.repository,'--name',name,'--dir',directory]);
       selected=recoveredController(JSON.parse(await readFile(join(directory,'controller-receipt.json'),'utf8')),env);
       record=false;
     } else {
@@ -76,10 +76,10 @@ async function main(env) {
   }
   if (!valid(selected)) throw Error('PRODUCT_CONTROLLER_VERSION');
   if (selected !== promoted) {
-    const refs=execFileSync('git',['ls-remote','--refs','https://github.com/splrad/steward.git','refs/tags/controller-v*'],{encoding:'utf8'});
+    const refs=command('git',['ls-remote','--refs','https://github.com/splrad/steward.git','refs/tags/controller-v*'],{encoding:'utf8'});
     if (!publishedController(refs,selected)) throw Error('PRODUCT_CONTROLLER_UNPUBLISHED');
   }
   if (record) await writeFile(receiptPath,JSON.stringify({repository:entry.repository,repositoryId:String(id),runId,sha:selected}),{flag:'wx'});
   await appendFile(env.GITHUB_OUTPUT,'sha='+selected+'\nrecord='+record+'\n');
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main(process.env);
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await lockProductController(process.env);
