@@ -1,3 +1,4 @@
+import {resolvedPin,resolverUse,verifiedPagesCheckout} from './product-controller.mjs';
 import {readFile,writeFile,appendFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -13,18 +14,21 @@ export const pagesArtifactName=(source,runId,attempt)=>`github-pages-${runId}-${
 /** Read the immutable product workflow's controller pin; never select arbitrary executable inputs. */
 export function pagesDefinition(bytes) {
   const parsed=YAML.parseDocument(bytes.toString());check(!parsed.errors.length,'YAML');
-  const d=parsed.toJS({maxAliasCount:100}),pin=d.env?.STEWARD_CONTROLLER_SHA;
-  check(/^[a-f0-9]{40}$/.test(pin??'')&&same(Object.keys(d.jobs??{}).sort(),['build','deploy','select']),'DEFINITION');
+  const d=parsed.toJS({maxAliasCount:100}),central=d.jobs?.controller?.uses===resolverUse;
+  const pin=central ? resolvedPin : d.env?.STEWARD_CONTROLLER_SHA;
+  check((central || /^[a-f0-9]{40}$/.test(pin??'')) &&
+    same(Object.keys(d.jobs??{}).sort(),central?['build','controller','deploy','select']:['build','deploy','select']),'DEFINITION');
   check(d.concurrency?.group==='steward-pages-${{ github.repository_id }}'&&d.concurrency?.['cancel-in-progress']===false,'SERIALIZATION');
   for(const key of ['select','deploy']) {
+    if (central) check([d.jobs[key].needs].flat().includes('controller') && d.jobs[key].env?.STEWARD_CONTROLLER_SHA===pin, 'CONTROLLER_PIN');
     const steps=d.jobs[key].steps??[];
     const controllers=steps.filter(s=>s.with?.repository==='splrad/steward');
-    check(controllers.length===1&&controllers[0].with.ref===pin&&controllers[0].with.path==='controller'
+    check(controllers.length===1&&(central?verifiedPagesCheckout(steps,steps.indexOf(controllers[0])):controllers[0].with.ref===pin)&&controllers[0].with.path==='controller'
       &&controllers[0].with['persist-credentials']===false,'CONTROLLER_PIN');
   }
   check(d.jobs.deploy.environment?.name==='github-pages'&&d.jobs.deploy.needs?.includes('build')&&d.jobs.deploy.needs?.includes('select'),'DEPLOY_NEEDS');
   check(same(Object.keys(d.on??{}).sort(),['push','release','workflow_dispatch'])&&same(d.on.release.types,['published']),'EVENTS');
-  check(same(Object.keys(d.on.workflow_dispatch.inputs??{}).sort(),['input_digest','release_id','source_mode','source_sha']),'INPUTS');
+  check(same(Object.keys(d.on.workflow_dispatch.inputs??{}).sort(),[...(central?['controller_sha']:[]),'input_digest','release_id','source_mode','source_sha']),'INPUTS');
   return {controllerSha:pin};
 }
 
@@ -35,8 +39,10 @@ export async function currentPagesSource(options,ports={}) {
   const desired=await desiredPagesSource(options,ports);
   if(desired.status!=='READY')return desired;
   const definition=pagesDefinition(await read(options.reader,pagesWorkflow,desired.source.sourceSha));
-  const source={...desired.source,controllerSha:definition.controllerSha};source.inputDigest=pagesInputDigest(source);
-  validatePagesSource(source);return {status:'READY',source};
+  const controllerSha=definition.controllerSha===resolvedPin
+    ? (ports.selectedController ? await ports.selectedController() : options.controllerSha) : definition.controllerSha;
+  const source={...desired.source,controllerSha};source.inputDigest=pagesInputDigest(source);
+  validatePagesSource(source);return {status:'READY',source,...(definition.controllerSha===resolvedPin?{centralController:true}:{})};
 }
 
 export function assertPagesRun(run,source,workflowId) {

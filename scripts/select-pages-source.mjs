@@ -184,7 +184,12 @@ export function admitPagesEvent(source,event) {
     if(source.mode!=='release'||event.payload?.action!=='published'||event.payload?.release?.id!==source.releaseId)return {status:'STALE'};
     check(event.ref===source.ref&&event.sha===source.sourceSha,'RELEASE_EVENT_SOURCE');
   }else if(event.name==='workflow_dispatch') {
-    const inputs=event.payload?.inputs;
+    let inputs=event.payload?.inputs;
+    if (inputs && Object.hasOwn(inputs,'controller_sha')) {
+      const {controller_sha,...rest}=inputs;
+      if (controller_sha && controller_sha!==source.controllerSha) return {status:'STALE'};
+      inputs=rest;
+    }
     check(inputs&&same(Object.keys(inputs).sort(),['input_digest','release_id','source_mode','source_sha']),'DISPATCH_FIELDS');
     if(!same(inputs,pagesDispatchInputs(source))) {
       // Key order is not a platform promise.

@@ -24,6 +24,10 @@ export async function assertLifecycleSnapshot(files,{controllerSha,verifyControl
     assert(files.get(path).toString('utf8').replaceAll('\r\n','\n')===expected.toString('utf8').replaceAll('\r\n','\n'),'LIFECYCLE_SUPPORT_BYTES');
   }
   assert(/^[a-f0-9]{40}$/.test(controllerSha??''),'LIFECYCLE_CONTROLLER');
+  const parse=path=>JSON.parse(files.get(path).toString('utf8'));
+  const delivery=parseDeliveryConfig(parse('.github/delivery.json'));
+  assert(delivery.schemaVersion===1&&delivery.units?.length===1&&delivery.units[0].id==='app'&&delivery.units[0].path==='.'
+    &&delivery.units[0].notesPath==='.release-notes/app.md'&&delivery.units[0].channels?.length===0,'LIFECYCLE_DELIVERY');
   let selectedController;
   for(const path of lifecycleWorkflows){
     const document=YAML.parseDocument(files.get(path).toString('utf8'));
@@ -38,8 +42,13 @@ export async function assertLifecycleSnapshot(files,{controllerSha,verifyControl
     assert(refs[0]===controllerSha||(verifyController&&await verifyController(refs[0])),'LIFECYCLE_CONTROLLER_UNTRUSTED');
     const templatePath='templates/release/'+path.split('/').at(-1);
     assert(refs[0]===controllerSha||loadControllerTemplate,'LIFECYCLE_TEMPLATE_SOURCE');
-    const template=loadControllerTemplate?await loadControllerTemplate(refs[0],templatePath)
+    let template=loadControllerTemplate?await loadControllerTemplate(refs[0],templatePath)
       :await readFile(new URL('../'+templatePath,import.meta.url));
+    // Older controller revisions store the admitted v1 fixture at the public template path.
+    if (delivery.schemaVersion===1 && path===lifecycleWorkflows[0] && YAML.parse(template.toString()).jobs?.controller) {
+      const legacy='templates/lifecycle-sample/legacy-release-publish.yml';
+      template=loadControllerTemplate?await loadControllerTemplate(refs[0],legacy):await readFile(new URL('../'+legacy,import.meta.url));
+    }
     const expected=YAML.parse(template.toString('utf8'));
     if(lifecycleUpdaters.every(p=>files.has(p)))for(const [jobId,job] of Object.entries(actual.jobs??{}))if(job.uses){
       // Renovate needs the branch comment to derive currentValue for a SHA-only
@@ -67,15 +76,11 @@ export async function assertLifecycleSnapshot(files,{controllerSha,verifyControl
     }
     assert(isDeepStrictEqual(actual,expected),'LIFECYCLE_WORKFLOW_TEMPLATE');
   }
-  const parse=path=>JSON.parse(files.get(path).toString('utf8'));
   const version=files.get('VERSION').toString('utf8').trim();
   assert(/^\d+\.\d+\.\d+$/.test(version),'LIFECYCLE_VERSION');
   assert(isDeepStrictEqual(parse('.release-please-manifest.json'),{'.':version}),'LIFECYCLE_MANIFEST');
   const config=parse('release-please-config.json');
   assert(isDeepStrictEqual(config,{'separate-pull-requests':false,'include-component-in-tag':false,packages:{'.':{'release-type':'simple','version-file':'VERSION'}}}),'LIFECYCLE_RELEASE_CONFIG');
-  const delivery=parseDeliveryConfig(parse('.github/delivery.json'));
-  assert(delivery.schemaVersion===1&&delivery.units?.length===1&&delivery.units[0].id==='app'&&delivery.units[0].path==='.'
-    &&delivery.units[0].notesPath==='.release-notes/app.md'&&delivery.units[0].channels?.length===0,'LIFECYCLE_DELIVERY');
   return {application:true,npmPackages:0,coverage:'exact dependency-free support and updater contracts; trusted workflow structure with explicit version slots; online action/mise identity and advisories; normal source jobs compile and test application'};
 }
 export function lifecycleMiseVersions(documents){

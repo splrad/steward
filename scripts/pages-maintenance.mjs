@@ -1,8 +1,9 @@
+import {consumerController} from './product-controller.mjs';
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import YAML from 'yaml';
-import {NativeEvidenceReader,decodePagesMaintenance,assertPagesProgress,pagesRecordPath,maintenanceFailed,nativeGhCommand,nativeReleaseDownload} from '../packages/runner/dist/index.js';
+import {NativeEvidenceReader,recordedProductController,decodePagesMaintenance,assertPagesProgress,pagesRecordPath,maintenanceFailed,nativeGhCommand,nativeReleaseDownload} from '../packages/runner/dist/index.js';
 import {currentPagesSource,pagesDeployment,assertPagesRun} from './pages-runtime.mjs';
 import {pagesContent,pagesDispatchInputs,pagesRunName,pagesWorkflow,verifyPagesRelease} from './select-pages-source.mjs';
 import {writeReleaseRecords} from './release-record.mjs';
@@ -19,6 +20,14 @@ export function pagesGitStore({repositoryId,refresh,writeDirectory,defaultBranch
   const find=(s,path)=>s.snapshot.domainRecords.find(r=>r.path===path)??null;
   return {
     async load(path){return find(await current(),path)?.value??null;},
+    async dispatchController(workflowId,inputDigest){
+      const state=await current();
+      const matches=state.snapshot.domainRecords.filter(item=>item.path.startsWith('maintenance/pages/dispatch-')
+        &&item.value?.workflowId===workflowId && item.value?.source?.inputDigest===inputDigest);
+      const pins=new Set(matches.map(item=>decodePagesMaintenance(Buffer.from(item.content),repositoryId,item.path).source.controllerSha));
+      check(pins.size<=1,'STATE_SOURCE');
+      return [...pins][0];
+    },
     async save(value,expected) {
       const path=pagesRecordPath(value),content=JSON.stringify(value)+'\n';decodePagesMaintenance(Buffer.from(content),repositoryId,path);
       const state=await current(),previous=find(state,path);check(same(previous?.value??null,expected),'STATE_CHANGED');
@@ -89,7 +98,7 @@ export async function sourceOptions(reader,repository,controllerSha,appBotId) {
 }
 
 /** Fixed product Pages consumer. Records and API writes remain in this repository; no release cycle mutation. */
-export async function servicePages({io,repository,store,coordinator,appBotId,token,completion,readPolicy},ports={}) {
+export async function servicePages({io,repository,store,coordinator,appBotId,token,completion,readPolicy,centralReader},ports={}) {
   // The trusted caller selects the enrolled repository. A completion cannot select a different one.
   if(completion!==undefined)check(completion&&completion.repositoryId===repository.id&&positive(completion.workflowId)
     &&positive(completion.runId)&&positive(completion.attempt),'COMPLETION_IDENTITY');
@@ -106,6 +115,20 @@ export async function servicePages({io,repository,store,coordinator,appBotId,tok
   const disabled=registration=>{
     const site=sitePolicy(registration);
     return registration?.adoption==='paused'||(site!==undefined && site?.mode!=='build-and-deploy');
+  };
+  let previousSelection;
+  const originalController=async()=>{
+    const prior=await store.load('maintenance/pages/'+completion.runId+'.json');
+    if(prior?.workflowId===completion.workflowId && prior.runId===completion.runId)return prior.source.controllerSha;
+    const run=await reader.json('actions/runs/'+completion.runId);
+    check(run.id===completion.runId && run.workflow_id===completion.workflowId && run.path===pagesWorkflow &&
+      run.repository?.id===repository.id && run.head_repository?.id===repository.id,'COMPLETION_IDENTITY');
+    if(run.event==='workflow_dispatch'){
+      const digest=/^Pages (?:default-branch|release) [a-f0-9]{40} ([a-f0-9]{64})$/.exec(run.display_title)?.[1];
+      const frozen=digest && await store.dispatchController(completion.workflowId,digest);
+      if(frozen)return frozen;
+    }
+    return recordedProductController(reader,{id:run.id,runAttempt:run.run_attempt,repositoryId:repository.id,headSha:run.head_sha});
   };
   const current=ports.currentSource??(async()=>{
     const publicRepository=repository.private===false;
@@ -129,6 +152,19 @@ export async function servicePages({io,repository,store,coordinator,appBotId,tok
       &&(site.unit??'')===options.unitId,'REPOSITORY_POLICY_CONFLICT');
     if(!options.mode)return {status:'DISABLED'};
     return currentPagesSource({...options,publicOnly:completion!==undefined},{
+      selectedController:async()=>{
+        if(completion){
+          previousSelection??=originalController();
+          const frozen=await previousSelection;
+          if(frozen)return frozen;
+        }
+        const ref=await centralReader.json('git/ref/heads/steward/validated-controller');
+        check(ref.ref==='refs/heads/steward/validated-controller' && ref.object?.type==='commit'
+          && /^[a-f0-9]{40}$/.test(ref.object.sha),'CONTROLLER_SOURCE');
+        const records=JSON.parse((await pagesContent(centralReader,'config/governance/controller-update-consumers.json',ref.object.sha)).toString());
+        check(records.some(record=>record.id===repository.id && record.repository===repository.full_name),'CONTROLLER_REGISTRATION');
+        return consumerController(repository.id,ref.object.sha,records);
+      },
       verifyRelease:input=>verifyPagesRelease(input,{gh:args=>nativeGhCommand(args,token),download:nativeReleaseDownload(token)})});
   });
   const desired=await current();if(desired.status!=='READY')return {status:desired.status};
@@ -203,7 +239,7 @@ export async function servicePages({io,repository,store,coordinator,appBotId,tok
   const claimedSource=await current();if(claimedSource.status!=='READY'||!same(claimedSource.source,source))return {status:'STALE'};
   if((await inventory()).some(r=>r.status!=='completed'||maintenanceFailed(r.conclusion)&&(!deployment||Date.parse(r.created_at)>=Date.parse(deployment.deployedAt))))return {status:'WAIT'};
   if((await reader.json('actions/workflows/pages.yml')).state!=='active')return {status:'DISABLED'};
-  let response;try{response=await bounded.request('POST',reader.path(`actions/workflows/${workflow.id}/dispatches`),undefined,{ref:source.ref,inputs:pagesDispatchInputs(source)});}catch{}
+  let response;try{response=await bounded.request('POST',reader.path(`actions/workflows/${workflow.id}/dispatches`),undefined,{ref:source.ref,inputs:{...pagesDispatchInputs(source),...(desired.centralController?{controller_sha:source.controllerSha}:{})}});}catch{}
   const result=structuredClone(claim);result.requests.at(-1).responseStatus=response?.status??null;result.observedAt=stamp();await store.save(result,claim);
   const after=await inventory();return {status:after.some(r=>r.event==='workflow_dispatch'&&Date.parse(r.created_at)>=Date.parse(claim.requests.at(-1).requestedAt))?'ACCEPTED':'UNKNOWN'};
 }

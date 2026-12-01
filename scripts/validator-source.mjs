@@ -15,6 +15,7 @@ const localArguments=/(?:^|[\s"'])(?:\.\/([\w./-]+)|((?:scripts|tools|config|sch
 const packageCommands=/\b(npm|npx|pnpm|yarn|bunx)\s+([^;&|)]+)/g;
 const localUrls=/new URL\(([^\n]+?),\s*import\.meta\.url\)/g;
 const trustedAssets={
+  'scripts/controller-pin-policy.mjs':['.github/workflows/product-controller.yml'],
   'scripts/security-policy.mjs':['config/review/security-common.md','copier.yml'],
   'scripts/private-lifecycle-policy.mjs':[
     'config/private-lifecycle/dependabot.yml','config/private-lifecycle/renovate.json','config/private-lifecycle/history/',
