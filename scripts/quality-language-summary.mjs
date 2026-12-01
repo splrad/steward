@@ -130,7 +130,7 @@ export async function main() {
         pullRequestNumber:target.pr,head:target.head,appId,configVersion:config.configVersion},
         config.sources,state.cache(target.pr),io,state.forPull(target.pr),client,budget);
       const report=config.coverageReports?.[target.id];
-      if(report) await localizeCoverage({target,report,io,
+      if(report) await localizeCoverage({target,report,io,budget,
         async translate(note,source) {
           const {items}=await client.call([{sourceCommentId:'coverage-comment:'+source.id, sourceCommit:target.head,
             sourceUrl:source.html_url, severity:'覆盖率统计说明', originalIdentifiers:[], segmentIndex:0, bodyMarkdown:note}],{coverageNote:true});

@@ -20,7 +20,7 @@ function fixture(){
     path.includes('/issues/288/comments')?[comment]:path.includes('/pulls/')?pr:comment)});
   const translate=vi.fn(async()=> '这些数值表示行覆盖率，重新计算后可能变化。');
   const write=vi.fn(async(_comment:any,body:string)=>{comment.body=body;return true;});
-  return {comment,pr,target,report,io:{get},translate,write};
+  return {comment,pr,target,report,io:{get},translate,write,budget:{remaining:10,deadline:Date.now()+60_000}};
 }
 it('updates the original once and preserves its native marker, English and measurements',async()=>{
   const f=fixture();await localizeCoverage(f);await localizeCoverage(f);
@@ -58,4 +58,20 @@ it('leaves the native comment intact when a translation adds a percentage',async
   const f=fixture();f.translate.mockResolvedValue('覆盖率为100%。');
   await expect(localizeCoverage(f)).rejects.toThrow('COVERAGE_TRANSLATION');
   expect(f.write).not.toHaveBeenCalled();
+});
+it.each(['exhausted','expired'])('defers an %s wake to maintenance without consuming a model call',async reason=>{
+  const f=fixture();
+  if(reason==='exhausted') f.budget.remaining=0;
+  else f.budget.deadline=Date.now()-1;
+  await expect(localizeCoverage(f)).rejects.toThrow('COVERAGE_TRANSLATION_DEFERRED');
+  expect(f.translate).not.toHaveBeenCalled();expect(f.comment.body).toBe(original);
+  f.budget={remaining:1,deadline:Date.now()+60_000};
+  await localizeCoverage(f);expect(f.budget.remaining).toBe(0);expect(f.write).toHaveBeenCalledOnce();
+});
+it('propagates model unavailability and rereads the official report on a recovery attempt',async()=>{
+  const f=fixture();f.translate.mockRejectedValueOnce(Error('WAIT_QUOTA'));
+  await expect(localizeCoverage(f)).rejects.toThrow('WAIT_QUOTA');
+  expect(f.comment.body).toBe(original);
+  f.comment.body=original.replace('65%','66%').replace('+2%','+3%');
+  await localizeCoverage(f);expect(f.comment.body).toContain('| 63% | 66% | +3% |');
 });

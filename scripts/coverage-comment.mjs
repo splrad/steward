@@ -30,7 +30,7 @@ export function coverageOverview(body, target, report) {
   return {values, note:note.slice(':information_source: '.length)};
 }
 
-export async function localizeCoverage({target, report, io, translate, write}) {
+export async function localizeCoverage({target, report, io, translate, write, budget}) {
   const root = '/repos/' + target.repository, issue = root + '/issues/' + target.pr;
   const comments = await qualityPages(io, issue + '/comments');
   const matches = comments.filter(c => c.user?.id === 223894421 && c.user.login === author &&
@@ -54,6 +54,10 @@ export async function localizeCoverage({target, report, io, translate, write}) {
   }
   if (!await current()) return;
   const [base, head, delta] = overview.values;
+  // A failed quality-summary job is retried by the central maintenance receiver.
+  // Its next attempt reads the latest PR and has a fresh shared batch budget.
+  if (budget.remaining <= 0 || Date.now() >= budget.deadline) throw Error('COVERAGE_TRANSLATION_DEFERRED');
+  budget.remaining--;
   const note = await translate(overview.note, source);
   // Numeric coverage is copied from GitHub. Model output is a plain-text note.
   if (typeof note !== 'string' || !/\p{Script=Han}/u.test(note) || note.length > 1000 ||
