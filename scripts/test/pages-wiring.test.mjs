@@ -11,7 +11,7 @@ import {pagesInputDigest,pagesRunName,workflowPagesOptions} from '../select-page
 import {pagesDefinition,currentPagesSource,preflightPages,checkPagesArtifact,pagesArtifactName,pagesDeployment} from '../pages-runtime.mjs';
 import {servicePages,pagesRunInventory,sourceOptions} from '../pages-maintenance.mjs';
 
-const bytes=await readFile(new URL('../../templates/release/pages.yml',import.meta.url));
+const bytes=await readFile(new URL('./fixtures/legacy-pages.yml',import.meta.url));
 const workflowDoc=YAML.parse(bytes.toString()),pin=workflowDoc.env.STEWARD_CONTROLLER_SHA,S='a'.repeat(40),N='b'.repeat(40);
 const START=Date.parse('2026-10-31T00:00:00Z');
 function fixture() {
@@ -67,10 +67,40 @@ function fixture() {
   const reader=new NativeEvidenceReader(io,repo.full_name),options={reader,repositoryId:10,mode:'default-branch',controllerSha:pin};
   const store={async load(p){return structuredClone(records.get(p)??null);},async save(v,expected){const p=pagesRecordPath(v);assert.deepEqual(records.get(p)??null,expected);decodePagesMaintenance(Buffer.from(JSON.stringify(v)),10,p);if(expected)assertPagesProgress(expected,v);records.set(p,structuredClone(v));state.onSave?.(v);}};
   const coordinator={runId:900,runAttempt:1,controllerSha:pin};
-  const service=(completion,readPolicy)=>servicePages({io,repository:repo,store,coordinator,appBotId:301115370,completion,readPolicy},{now:()=>state.time,deployment:async()=>state.site});
+  const service=(completion,readPolicy,centralReader)=>servicePages({io,repository:repo,store,coordinator,appBotId:301115370,completion,readPolicy,centralReader},{now:()=>state.time,deployment:async()=>state.site});
   const successful=(id=40,sha=S)=>{state.deployments.push({id,environment:'github-pages',sha,created_at:'2026-10-30T00:00:00Z'});state.statuses.set(id,[{id:id+100,state:'success',created_at:'2026-10-30T00:10:00Z',log_url:'https://github.com/fixture/product/actions/runs/12/job/22',environment_url:'https://fixture.github.io/product/'}]);};
   return {repo,source,workflow,run,build,deploy,artifact,state,calls,records,reader,options,store,coordinator,service,successful};
 }
+
+test('product Pages maintenance reads the promotion and registry with the separate central reader',async()=>{
+  const f=fixture();
+  f.state.workflowBytes=await readFile(new URL('../../templates/release/pages.yml',import.meta.url));
+  const path='config/governance/controller-update-consumers.json';
+  const records=Buffer.from(JSON.stringify([{id:f.repo.id,repository:f.repo.full_name,rollbackSha:pin}]));
+  const reads=[];
+  const central={json:async endpoint=>{
+    reads.push(endpoint);
+    if(endpoint==='git/ref/heads/steward/validated-controller')return {ref:'refs/heads/steward/validated-controller',object:{type:'commit',sha:N}};
+    assert.equal(endpoint,'contents/'+path+'?ref='+N);
+    return {path,type:'file',encoding:'base64',content:records.toString('base64'),size:records.length,
+      sha:createHash('sha1').update('blob '+records.length+'\0').update(records).digest('hex')};
+  }};
+  await f.service(undefined,undefined,central);
+  assert(reads.length>=2);
+  assert(f.calls.every(call=>call.path.startsWith('/repos/'+f.repo.full_name+'/') || call.path==='/repos/'+f.repo.full_name));
+  assert.equal(f.calls.find(call=>call.method==='POST')?.body.inputs.controller_sha,pin);
+});
+
+test('an existing Pages dispatch keeps its original controller across a promotion before its first recovery',async()=>{
+  const f=fixture();
+  f.state.workflowBytes=await readFile(new URL('../../templates/release/pages.yml',import.meta.url));
+  f.state.runs=[{...f.run,event:'workflow_dispatch',display_title:pagesRunName(f.source)}];
+  f.store.dispatchController=async(workflowId,digest)=>{
+    assert.equal(workflowId,5);assert.equal(digest,f.source.inputDigest);return pin;
+  };
+  assert.equal((await f.service(completedRun)).status,'ACCEPTED');
+  assert.deepEqual(f.calls.filter(call=>call.method==='POST').map(call=>call.path),['/repos/fixture/product/actions/runs/12/rerun']);
+});
 
 test('public maintenance requires the approved mode and release unit before dispatch or rerun',async()=>{
   for(const [mode,unit,selected,selectedUnit,status] of [

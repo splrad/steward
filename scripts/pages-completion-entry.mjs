@@ -32,7 +32,7 @@ export async function main(env) {
     const status=await receiveCompletion(env,(await config('pages-completion.json')).publicSites,
       path=>reader.json(path.replace(/^\/repos\/splrad\/steward\/?/,'')),await config('bounded-recheck.json'),
       ()=>nativeReleaseApp(env.STEWARD_APP_PRIVATE_KEY),({app,site,completion,coordinator})=>
-        serviceRepositoryPages({app,root,site,repository:{id:site.repositoryId,full_name:site.repository},completion,coordinator}));
+        serviceRepositoryPages({app,root,site,centralReader:reader,repository:{id:site.repositoryId,full_name:site.repository},completion,coordinator}));
     const outcomes=['DISABLED','UNREGISTERED','STALE','SATISFIED','WAIT','ACCEPTED','UNKNOWN','EXHAUSTED','EXPIRED'];
     required(outcomes.includes(status.status),'PAGES_EVENT_OUTCOME');
     process.stdout.write('PAGES_EVENT_'+status.status+'\n');

@@ -191,7 +191,7 @@ test('checks independently promoted archive reader revisions from the configurat
   const older = upstream.commit('first archive reader');
   const promoted = upstream.commit('current archive reader');
   const product = productRepository(t);
-  const seed = readFileSync(new URL('../templates/release/steward-release-publish.yml', import.meta.url), 'utf8');
+  const seed = readFileSync(new URL('../templates/lifecycle-sample/legacy-release-publish.yml', import.meta.url), 'utf8');
   const target = unit => ({
     unit, target: 'native', files: [{id: unit, path: unit + '.zip'}],
     recipe: {runner: 'ubuntu-24.04', output: 'out', steps: [{run: 'node product/.github/actions/configuration/' + unit + '/native/run.mjs',

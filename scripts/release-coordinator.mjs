@@ -169,7 +169,7 @@ export async function fetchState(root,repository,token,targetRef='steward/releas
   return {directory,remote,io,snapshot,lastServedAt,readBytes};
 }
 
-export async function serviceRepositoryPages({app,root,repository,coordinator,completion,site}) {
+export async function serviceRepositoryPages({app,root,repository,coordinator,completion,site,centralReader}) {
   return app.forPagesRepository(repository.id,async token=>{
     const io=nativeEvidenceTransport(token);
     if(completion) {
@@ -186,7 +186,7 @@ export async function serviceRepositoryPages({app,root,repository,coordinator,co
     const writeDirectory=await mkdtemp(join(root,'pages-writes-'));
     const store=pagesGitStore({repositoryId:repository.id,refresh:()=>fetchState(root,repository,token,'steward/governance-state',{governanceAppId}),
       writeDirectory,defaultBranch:repository.default_branch,token,identity});
-    return servicePages({io,repository,store,completion,appBotId:app.appBotId,token,coordinator,
+    return servicePages({io,repository,store,completion,appBotId:app.appBotId,token,coordinator,centralReader,
       readPolicy:()=>mergedRepositoryPolicy(app,repository)});
   });
 }

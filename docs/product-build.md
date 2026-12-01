@@ -4,6 +4,8 @@ LayerScape 的产品入口为 `.github/workflows/steward-release-publish.yml`。
 
 ## 公开产品的 GitHub 发行入口
 
+新产品可采用 `templates/release/steward-release-publish.yml` 和共用的 `.github/workflows/product-controller.yml`。二者放入产品的 `.github/workflows/`；Pages 也调用同一入口。种子以一个根发行单位为例，接入时按产品实际构建命令、单位及附件路径调整交付 job，并在 Steward 的控制器消费者清单中登记仓库。
+
 产品接入后采用 Steward 固定控制器提交中的组织发行说明模板。正式说明取自已合并 Release PR 的版本区段。
 
 产品可在一张普通 PR 中补齐 Release Please 配置和版本 manifest、经审查的工作流，以及 [`.github/delivery.json` v3](../schema/delivery.schema.json)。采用新发行说明模板时，精简配置只填 `schemaVersion: 3`。`buildWorkflow` 引用非默认入口，默认路径为 `.github/workflows/steward-release-publish.yml`。`notes` 可按 Release Please package 路径覆盖说明文件位置，缺省为 `.release-notes/<unit-id>.md`。候选按 Release Please 文件取得单位、版本和 CHANGELOG，按核验的控制器提交读取公共发行模板。首次候选可使用空 manifest，尚未发版的包可以缺少历史版本。进入已合并周期的单位必须能从冻结的 manifest 核对其版本。

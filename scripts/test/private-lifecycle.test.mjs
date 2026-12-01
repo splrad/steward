@@ -8,13 +8,14 @@ import YAML from 'yaml';
 import {dependencyMode,loadPolicy,assertGovernanceOnlyScope} from '../private-dependency-policy.mjs';
 import {assertLifecycleScope,assertLifecycleSnapshot,lifecycleSupport,lifecycleWorkflows,lifecycleMiseVersions,lifecycleReusable,assertLifecycleMissingActionLock,lifecycleUpdaters} from '../private-lifecycle-policy.mjs';
 const SHA='a'.repeat(40),OLD='b'.repeat(40),activePolicy=await loadPolicy();
-const loadControllerTemplate=(_sha,path)=>readFile(new URL('../../'+path,import.meta.url));
+const loadControllerTemplate=(_sha,path)=>readFile(new URL(path.endsWith('steward-release-publish.yml')
+ ? '../../templates/lifecycle-sample/legacy-release-publish.yml' : '../../'+path,import.meta.url));
 const event={repository:{id:1448797077,full_name:'splrad/steward-e10-lifecycle-20261107',private:true,owner:{id:302208797}}};
 async function sample(){
  const files=new Map();
  for(const path of lifecycleSupport)files.set(path,await readFile(new URL('../../templates/lifecycle-sample/'+path,import.meta.url)));
  for(const path of lifecycleWorkflows){
-  const doc=YAML.parse(await readFile(new URL('../../templates/release/'+path.split('/').at(-1),import.meta.url),'utf8'));
+  const doc=YAML.parse((await loadControllerTemplate(SHA,'templates/release/'+path.split('/').at(-1))).toString());
   for(const job of Object.values(doc.jobs)){if(job.uses)job.uses='splrad/steward/.github/workflows/product-release.yml@'+SHA;for(const step of job.steps??[])if(step.with?.repository==='splrad/steward')step.with.ref=SHA;}
   files.set(path,Buffer.from(YAML.stringify(doc)));
  }

@@ -112,11 +112,46 @@ export async function findModelRun(github, key, receiptId, workerSha, pause = de
   throw Error('RESPONSE_UNKNOWN');
 }
 
+// The private worker's model.mjs blob versions the classifier instructions and result contract.
+export async function cachedClassification(github, {input, scope, rules, force, delivery, infer}) {
+  if (!/^[a-f0-9]{40}$/.test(rules)) throw Error('IMPACT_RULES');
+  const key = createHash('sha256').update(JSON.stringify([scope, model, 'medium', rules, input])).digest('hex');
+  const name = 'PR impact ' + key;
+  const records = await github.paginate(github.rest.checks.listForRef,{...repository, ref:anchor, app_id:4243096,
+    check_name:name, status:'completed', filter:'all', per_page:100});
+  const successes = records.filter(check => check.app?.id === 4243096 && check.head_sha === anchor &&
+    check.name === name && check.conclusion === 'success' && (check.external_id===key || check.external_id?.startsWith(key+'/')));
+  const receipt = force ? key+'/'+delivery : key;
+  if (force && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(delivery)) throw Error('IMPACT_DELIVERY');
+  // A deferred label write must not spend another model call for the same manual request.
+  if (successes.length && (!force || successes.some(check=>check.external_id===receipt))) {
+    const latest=successes.reduce((a,b)=>a.id>b.id?a:b);
+    const decision=latest.output?.summary;
+    if (!['eligible','internal'].includes(decision)) throw Error('IMPACT_CACHE_RECORD');
+    return {text:JSON.stringify({decision,reason:'Reused verified classification'}),model};
+  }
+  const result = await infer();
+  const {decision, reason} = JSON.parse(result.text);
+  if (!['eligible','internal'].includes(decision) || typeof reason !== 'string' || !reason.trim()) throw Error('IMPACT_RESULT');
+  await github.rest.checks.create({...repository, head_sha:anchor, name, external_id:receipt,
+    status:'completed', conclusion:'success', output:{title:'Verified PR classification',summary:decision}});
+  return result;
+}
+
 export function subscriptionClient(token) {
   const github=privateClient(token);
   const preflight=()=>preflightWorker(github);
-  async function callOnce(purpose, input) {
+  async function callOnce(purpose, input, classification) {
     const {workerSha} = await preflight();
+    if (purpose === 'classify' && classification) {
+      const {data:file} = await github.rest.repos.getContent({...repository, path:'model.mjs', ref:workerSha});
+      if (file.type !== 'file' || file.path !== 'model.mjs') throw Error('IMPACT_RULES');
+      return cachedClassification(github, {...classification, input, rules:file.sha,
+        infer:()=>dispatch(purpose,input,workerSha)});
+    }
+    return dispatch(purpose,input,workerSha);
+  }
+  async function dispatch(purpose,input,workerSha) {
     const key = randomUUID(), {digest,parts} = encodeInput(input);
     const chunks = [];
     let dispatched = false, finished = false;
@@ -177,11 +212,11 @@ export function subscriptionClient(token) {
       }
     }
   }
-  async function call(purpose,input) {
-    try { return await callOnce(purpose,input); }
+  async function call(purpose,input,classification) {
+    try { return await callOnce(purpose,input,classification); }
     catch (error) {
       if (error.message !== 'MODEL_WORKER_MOVED_BEFORE_EXECUTION') throw error;
-      return callOnce(purpose,input);
+      return callOnce(purpose,input,classification);
     }
   }
   return {preflight,call};
@@ -211,7 +246,7 @@ function retryRecord(check) {
   if (![repositoryId,number].every(n => Number.isSafeInteger(n) && n > 0) || !/^[a-f0-9]{40}$/.test(head)) {
     throw Error('INVALID_CLASSIFICATION_LOCATOR');
   }
-  return {...locator, repositoryId, number, head};
+  return {...locator, repositoryId, number, head, force:record.force === true};
 }
 
 export async function readRetryTarget(token, id, group) {
@@ -228,11 +263,11 @@ export async function finishRetry(token,id) {
 }
 
 export async function deferClassification(token, inputs, target) {
-  return deferOn(privateClient(token), {...inputs,repositoryId:target.repositoryId,number:target.number,head:target.head});
+  return deferOn(privateClient(token), {...inputs,repositoryId:target.repositoryId,number:target.number,head:target.head,force:inputs.force === true});
 }
 async function deferOn(github, record) {
   const {delivery,group} = classificationLocator(record);
-  const summary = record.repositoryId ? JSON.stringify({group,repositoryId:record.repositoryId,number:record.number,head:record.head}) : group;
+  const summary = record.repositoryId ? JSON.stringify({group,repositoryId:record.repositoryId,number:record.number,head:record.head,...(record.force ? {force:true} : {})}) : group;
   await github.rest.checks.create({...repository,name:pendingName,head_sha:anchor,
     external_id:delivery,status:'in_progress',output:{title:pendingName,summary}});
 }

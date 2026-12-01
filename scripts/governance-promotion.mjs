@@ -1,4 +1,5 @@
-import controllerConsumers from '../config/governance/controller-update-consumers.json' with { type: 'json' };
+import controllerConsumers from '../config/governance/controller-update-consumers.json' with {type:'json'};
+import {supportsProductRuntime,verifyProductRollbacks} from './product-controller.mjs';
 import apiVersion from "../config/github-api.json" with { type: "json" };
 import {readFile,writeFile,appendFile,mkdir} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
@@ -373,66 +374,6 @@ export async function publishPromotedSources(io,plan,target,appId,guard,record,r
   return version;
 }
 
-const renovateId = 29139614;
-const controllerUpdateBranch = 'renovate/validated-controller';
-
-export async function refreshControllerPull(io, consumer, version, guard) {
-  const controllerConsumer = '/repos/' + consumer.repository;
-  const owner = consumer.repository.split('/')[0];
-  const repository = await get(io, controllerConsumer);
-  const active = value => value.id === consumer.id && value.full_name === consumer.repository
-    && value.archived === false && value.disabled === false && typeof value.default_branch === 'string' && value.default_branch.length > 0;
-  if (!active(repository)) return 'PRESERVED';
-  const base = repository.default_branch;
-  const promoted = controllerVersionNumber(version.tag);
-  check(promoted && sha(version.sha), 'CONTROLLER_REFRESH_SOURCE');
-  const matches = await get(io, controllerConsumer + '/pulls?' + new URLSearchParams({
-    state:'open', base, head:owner + ':' + controllerUpdateBranch, per_page:'2',
-  }));
-  check(Array.isArray(matches) && matches.length <= 1, 'CONTROLLER_REFRESH_PULLS');
-  if (!matches.length) return 'NO_OPEN_PULL';
-  const number = matches[0].number;
-  check(positive(number), 'CONTROLLER_REFRESH_NUMBER');
-  const path = controllerConsumer + '/pulls/' + number;
-  const original = pull => pull.number === number && pull.state === 'open' && pull.draft === false
-    && pull.auto_merge === null && pull.base?.repo?.id === consumer.id && pull.base.ref === base
-    && pull.head?.repo?.id === consumer.id && pull.head.ref === controllerUpdateBranch
-    && pull.user?.id === renovateId && pull.commits === 1 && sha(pull.head.sha);
-  const pull = await get(io, path);
-  if (!original(pull)) return 'PRESERVED';
-  if (pull.labels.some(label => label.name === 'rebase')) return 'REQUEST_PENDING';
-  const commits = await get(io, path + '/commits?per_page=2');
-  if (commits.length !== 1 || commits[0].sha !== pull.head.sha || commits[0].author?.id !== renovateId
-    || commits[0].parents?.length !== 1 || commits[0].commit?.verification?.verified !== true) return 'PRESERVED';
-  const file = await get(io, controllerConsumer + '/contents/' + consumer.pinFile + '?ref=' + pull.head.sha);
-  check(file.type === 'file' && file.encoding === 'base64', 'CONTROLLER_REFRESH_FILE');
-  const pins = [...Buffer.from(file.content, 'base64').toString('utf8').matchAll(
-    /^  STEWARD_CONTROLLER_SHA: ([a-f0-9]{40}) +# (controller-v[1-9][0-9]*)\r?$/gm)];
-  check(pins.length === 1, 'CONTROLLER_REFRESH_PIN');
-  const pinned = controllerVersionNumber(pins[0][2]);
-  check(pinned, 'CONTROLLER_REFRESH_VERSION');
-  if (pinned > promoted || (pinned === promoted && pins[0][1] === version.sha)) return 'NO_REFRESH';
-  await guard();
-  const labelPath = controllerConsumer + '/labels/rebase';
-  if (!await get(io, labelPath, true)) {
-    const created = await io.request('POST', controllerConsumer + '/labels', {
-      name:'rebase', color:'ededed', description:'Request a Renovate branch refresh',
-    });
-    check([201,422].includes(created.status) && (await get(io,labelPath)).name === 'rebase', 'CONTROLLER_REFRESH_LABEL');
-  }
-  await guard();
-  const current = await get(io, controllerConsumer);
-  if (!active(current) || current.default_branch !== base) return 'PRESERVED';
-  const latest = await get(io, path);
-  if (!original(latest) || latest.head.sha !== pull.head.sha) return 'PRESERVED';
-  if (latest.labels.some(label => label.name === 'rebase')) return 'REQUEST_PENDING';
-  const managed = await io.graphql('query($id:ID!){node(id:$id){... on PullRequest{headRefOid isInMergeQueue autoMergeRequest{enabledAt}}}}', {id:latest.node_id});
-  if (managed.node?.headRefOid !== latest.head.sha || managed.node.isInMergeQueue !== false || managed.node.autoMergeRequest !== null) return 'PRESERVED';
-  const response = await io.request('POST', controllerConsumer + '/issues/' + number + '/labels', {labels:['rebase']});
-  check(response.status === 200 && response.value?.some(label => label.name === 'rebase'), 'CONTROLLER_REFRESH_REQUEST');
-  return 'REQUESTED';
-}
-
 export async function main(env=process.env,transport=fetch) {
   const output=resolve(env.PROMOTION_EVIDENCE_DIRECTORY??'promotion-evidence');await mkdir(output,{recursive:true});
   const record=evidenceRecorder(output);
@@ -477,24 +418,20 @@ export async function main(env=process.env,transport=fetch) {
       await stage('journal-prepare',()=>journal.save(epoch(previous,validator)));
       await record({kind:'validator-epoch-prepared',previous,validator});
     });
-    const {verifyCurrent,...adopted}=await stage('validator-promotion',
-      ()=>promoteRequiredWorkflow(io,source.sha,guard,record,{beforeWrite}));
-    await record({kind:'rules-result',...adopted});
     const readVersionRefs=async()=>(await execute('git',['--no-replace-objects','-c','core.hooksPath=',
       '-c','credential.helper=','ls-remote','--tags','--refs','origin',controllerTagPrefix+'*'],
       {env:clean,windowsHide:true,timeout:90000,maxBuffer:8*1024*1024})).stdout;
-    const version=await stage('publish-sources',()=>publishPromotedSources(io,plan,source.sha,appId,verifyCurrent,record,readVersionRefs));
+    const readGit=async args=>(await execute('git',['--no-replace-objects',...args],{env:clean,windowsHide:true,timeout:30000})).stdout;
+    await stage('product-controller-rollbacks',()=>verifyProductRollbacks(controllerConsumers,readVersionRefs,sha=>supportsProductRuntime(sha,readGit)));
+    const {verifyCurrent,...adopted}=await stage('validator-promotion',
+      ()=>promoteRequiredWorkflow(io,source.sha,guard,record,{beforeWrite}));
+    await record({kind:'rules-result',...adopted});
+    await stage('publish-sources',()=>publishPromotedSources(io,plan,source.sha,appId,verifyCurrent,record,readVersionRefs));
     await withJournal(async journal=>{
       const pending=await stage('journal-read',()=>journal.load());
       if(pending?.validator===adopted.sha&&hasPendingValidators(pending))await reconcile(pending,journal,verifyCurrent);
       else if(pending?.pulls.some(entry=>entry.status==='prepared'))await reconcile(pending,journal,verifyCurrent,true);
     });
-    app??=await stage('controller-refresh-identity',()=>nativeReleaseApp(env.STEWARD_APP_PRIVATE_KEY??'',transport));
-    for (const consumer of controllerConsumers) {
-      const refresh=await stage('controller-refresh',()=>app.forRepository(consumer.id,
-        token=>refreshControllerPull(promotionIO(token,transport),consumer,version,verifyCurrent),'release-label'));
-      await record({kind:'controller-refresh',status:refresh});
-    }
     return adopted.status;
   },transport,record);
   process.stdout.write(`Promotion: controller reconciled, validator ${outcome}\n`);
