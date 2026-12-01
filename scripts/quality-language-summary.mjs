@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { Octokit } from '@octokit/rest';
 import { subscriptionQualityClient } from './subscription-model.mjs';
+import { localizeCoverage } from './coverage-comment.mjs';
 export { subscriptionQualityClient };
 import { nativeReleaseApp, qualityPages, decodeQualityCache, serviceQualityPullRequest,
   isolatedBuildEnvironment } from '../packages/runner/dist/index.js';
@@ -128,6 +129,28 @@ export async function main() {
       const {complete,pending}=await serviceQualityPullRequest({repository:target.repository,repositoryId:target.id,
         pullRequestNumber:target.pr,head:target.head,appId,configVersion:config.configVersion},
         config.sources,state.cache(target.pr),io,state.forPull(target.pr),client,budget);
+      const report=config.coverageReports?.[target.id];
+      if(report) await localizeCoverage({target,report,io,
+        async translate(note,source) {
+          const {items}=await client.call([{sourceCommentId:'coverage-comment:'+source.id, sourceCommit:target.head,
+            sourceUrl:source.html_url, severity:'覆盖率统计说明', originalIdentifiers:[], segmentIndex:0, bodyMarkdown:note}],{coverageNote:true});
+          return items[0].problemZh;
+        },
+        async write(source,body) {
+          return app.forRepository(target.id,async credential=>{
+            const github=new Octokit({auth:credential,log:{debug(){},info(){},warn(){},error(){}}});
+            const {node}=await github.graphql('query($id:ID!){node(id:$id){... on IssueComment{body viewerCanUpdate lastEditor{login}}}}',{id:source.node_id});
+            check(node?.viewerCanUpdate,'COVERAGE_COMMENT_PERMISSION');
+            if(node.body!==source.body || (node.lastEditor && node.lastEditor.login!=='github-code-quality')) return false;
+            const [owner,repo]=target.repository.split('/');
+            const fresh=await github.rest.issues.getComment({owner,repo,comment_id:source.id});
+            if(fresh.data.body!==source.body || fresh.data.updated_at!==source.updated_at) return false;
+            const etag=fresh.headers.etag;
+            await github.rest.issues.updateComment({owner,repo,comment_id:source.id,body,
+              headers:{'x-github-api-version':apiVersion.version,...(etag?{'if-match':etag}:{})}});
+            return true;
+          },'coverage-comment');
+        }});
       return {complete,pending,batches:10-budget.remaining};
     });
     const summary=JSON.stringify(result)+'\n';

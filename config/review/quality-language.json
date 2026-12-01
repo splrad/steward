@@ -14,6 +14,13 @@
       "login": "github-code-quality[bot]"
     }
   ],
+  "coverageReports": {
+    "1187527897": {
+      "workflow": ".github/workflows/product-ci.yml",
+      "label": "C# / code-coverage/update-check",
+      "file": "src/AFR.Deployer/Services/UpdateCheckService.cs"
+    }
+  },
   "repositories": {
     "1187527897": "splrad/LayerScape",
     "1296724484": "splrad/steward",

@@ -10,6 +10,19 @@ const repo={id,private:false,owner:{id:302208797}};
 const base={action:'completed',installation:{id:install},repository:repo};
 const run={status:'completed',conclusion:'success',repository:repo,event:'dynamic',path:'dynamic/github-code-quality/codeql',head_branch:'refs/pull/337/head',head_sha:sha};
 const target={repository_id:String(id),pull_number:'337',head_sha:sha};
+it('wakes for LayerScape coverage from its source CI or an official comment refresh',()=>{
+ const product={...repo,id:1187527897,full_name:'splrad/LayerScape'};
+ const expected={repository_id:String(product.id),pull_number:'288',head_sha:sha};
+ const event={...base,repository:product,workflow_run:{...run,path:'.github/workflows/product-ci.yml',event:'pull_request',
+   repository:product,head_repository:product,pull_requests:[{number:288,base:{repo:product},head:{repo:product,sha}}]}};
+ expect(qualityLocator('workflow_run',event,install)).toEqual(expected);
+ expect(qualityLocator('workflow_run',{...event,workflow_run:{...event.workflow_run,head_repository:repo}},install)).toBeUndefined();
+ const user={id:223894421,type:'Bot'},body='<!-- code-coverage-overview -->\r\n### Code coverage overview\n<table><tr><th>main</th><th><a id="cc-sha-link" href="/splrad/LayerScape/commit/'+sha+'">head</a></th></tr></table>';
+ const change={...base,action:'edited',repository:product,issue:{number:288,pull_request:{},state:'open'},sender:user,comment:{user,body}};
+ expect(qualityLocator('issue_comment',change,install)).toEqual(expected);
+ expect(qualityLocator('issue_comment',{...change,sender:{id:301115370}},install)).toBeUndefined();
+ expect(qualityLocator('issue_comment',{...change,repository:{...product,private:true}},install)).toBeUndefined();
+});
 it('targets the native dynamic run even when GitHub lists no associated pulls', async()=>{
  const payload={...base,workflow_run:{...run,pull_requests:[]}};
  expect(qualityLocator('workflow_run',payload,install)).toEqual(target);

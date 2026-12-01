@@ -224,8 +224,10 @@ export function subscriptionClient(token) {
 
 export function subscriptionQualityClient(token) {
   const client = subscriptionClient(token);
-  return {preflight:client.preflight,async call(segments) {
-    const result = await client.call('quality',qualityBatchInput(segments));
+  return {preflight:client.preflight,async call(segments, {coverageNote=false}={}) {
+    const input=qualityBatchInput(segments);
+    const payload=coverageNote ? JSON.stringify({task:'将 GitHub 覆盖率统计说明逐句译为简体中文。problemZh 只填写该说明的完整译文，保留原意，不添加问题或建议。impactZh 和 suggestionZh 填写“原文未说明”。', ...JSON.parse(input)}) : input;
+    const result = await client.call('quality',payload);
     return {items:validateQualityOutput(JSON.parse(result.text),segments),model:result.model,usage:result.usage};
   }};
 }

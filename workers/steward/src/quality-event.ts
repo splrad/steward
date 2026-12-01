@@ -3,6 +3,7 @@ import {promotedController} from './bounded-controller.js';
 import {PendingPromotion,promotionMessage} from './release-promotion.js';
 import { BoundedGitHub, CENTRAL, digest, ensure, type BoundedEnv, type GitReader } from './bounded-recheck-github.js';
 import { dispatchFixed } from './bounded-recheck-effects.js';
+import qualityPolicy from '../../../config/review/quality-language.json' with {type:'json'};
 
 const qualityUser = 223894421;
 
@@ -11,7 +12,28 @@ export function qualityLocator(event:string, payload:any, installationId:number)
   if (!repo || !Number.isSafeInteger(repo.id) || repo.id <= 0 || repo.private!==false || (repo.visibility!==undefined && repo.visibility!=='public') || repo.owner?.id!==302208797 ||
       repo.archived || repo.disabled || payload.installation?.id!==installationId) return;
   let number:number, head:string;
-  if (event==='workflow_run') {
+  const coverage = Object.hasOwn(qualityPolicy.coverageReports, repo.id)
+    ? qualityPolicy.coverageReports[String(repo.id) as keyof typeof qualityPolicy.coverageReports] : undefined;
+  if (coverage && event==='issue_comment') {
+    const comment=payload.comment, issue=payload.issue;
+    if (!['created','edited'].includes(payload.action) || !issue?.pull_request || issue.state!=='open' ||
+        comment?.user?.id!==qualityUser || comment.user.type!=='Bot' || payload.sender?.id!==qualityUser ||
+        typeof comment.body!=='string' || !/^<!-- code-coverage-overview -->\r?\n### Code coverage overview/.test(comment.body)) return;
+    const cells=comment.body.match(/<th\b[^>]*>[\s\S]*?<\/th>/gi);
+    const commit=cells?.[1]?.match(/id="cc-sha-link" href="([^"]+)"/)?.[1];
+    if (!commit?.startsWith('/'+repo.full_name+'/commit/')) return;
+    number=issue.number;
+    head=commit.slice(('/'+repo.full_name+'/commit/').length);
+  } else if (coverage && event==='workflow_run' && payload.workflow_run?.path===coverage.workflow) {
+    const run=payload.workflow_run;
+    if (payload.action!=='completed' || run.status!=='completed' || run.conclusion!=='success' ||
+        run.event!=='pull_request' || run.repository?.id!==repo.id || run.head_repository?.id!==repo.id ||
+        !Array.isArray(run.pull_requests) || run.pull_requests.length!==1) return;
+    const [pr]=run.pull_requests;
+    if (pr?.base?.repo?.id!==repo.id || pr.head?.repo?.id!==repo.id || pr.head.sha!==run.head_sha) return;
+    number=pr.number;
+    head=run.head_sha;
+  } else if (event==='workflow_run') {
     const run=payload.workflow_run;
     if (payload.action!=='completed' || run?.status!=='completed' || run.conclusion!=='success' ||
         run.repository?.id!==repo.id || run.path!=='dynamic/github-code-quality/codeql' || run.event!=='dynamic') return;
