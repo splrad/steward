@@ -381,6 +381,9 @@ export function publicCycleError(error) {
   return isPublicCode(error?.message)?error.message:'CYCLE_EVENT_STOPPED';
 }
 export async function coordinatorResult(operation, confirmingDraft, env={}) {
+  if(env.OFFICIAL_TOKEN_OUTCOME==='failure') {
+    return {status:'BLOCKED',reason:'OFFICIAL_RELEASE_TOKEN_UNAVAILABLE',publishInvoked:false};
+  }
   if(env.OFFICIAL_PREFLIGHT_OUTCOME==='failure') {
     return {status:'BLOCKED',reason:env.OFFICIAL_PREFLIGHT_ERROR||'OFFICIAL_RELEASE_PREFLIGHT_UNAVAILABLE',publishInvoked:false};
   }

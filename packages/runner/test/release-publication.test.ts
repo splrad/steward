@@ -1,5 +1,6 @@
+import {completionFile,publicationAlreadyCompleted} from '../src/release-history.js';
 import {expect,it} from 'vitest';
-import {inspectPublications,invokePublication,type PublicationFile} from '../src/release-publication.js';
+import {inspectPublications,invokePublication,publicationFile,type PublicationFile} from '../src/release-publication.js';
 import {evidenceFixture,S,C,D,START,NOW,digest} from './native-evidence-fixture.js';
 import {inspectNativeCycle,type EvidenceStore,type ArchiveFile,type EvidenceTransport} from '../src/native-release-evidence.js';
 function fixture() {
@@ -36,6 +37,41 @@ function fixture() {
   const currentFacts=async()=>{const p=await inspectPublications(f.context,history,productIo,centralIo,NOW);return {unknownEvidence:p.missing,inFlightWaveKeys:p.native.attempts.filter(a=>a.status!=='completed').map(a=>a.runId),outcomes:p.native.attempts.flatMap(a=>a.invocations.map(i=>i.evidence.outcome))};};
   return {...f,productIo,centralIo,files,history,calls,store,current,run,job,terminal,currentFacts,setExists:()=>{exists=true;},setReadFailure:()=>{readFailure=true;}};
 }
+it('reuses protected completion only when native publication evidence covers every recorded write',async()=>{
+  const f=fixture(),{cycle,repositoryId,appBotId}=f.context,unit=cycle.units[0]!;
+  unit.releaseId=50;
+  await invokePublication(f.context,f.current,[],f.store,f.productIo,f.centralIo,async()=>f.setExists(),START,()=>START);
+  f.terminal();
+  const observed=await inspectPublications(f.context,f.history,f.productIo,f.centralIo,NOW);
+  const file=observed.files[0]!,raw={...file,commit:D,value:JSON.parse(file.content)},start=f.history[0]!;
+  const {id,version,tag}=unit,sourceUnit={id,version,tag,authorId:appBotId,releaseId:50,manifestDigest:unit.manifestDigest!,notesDigest:unit.notesDigest!,
+    assets:unit.assets.map(({path,size,sha256})=>({path,size,sha256}))};
+  const {id:unitId,...release}=sourceUnit;
+  const source={repositoryId,cycleId:cycle.id,sourceSha:S,deliveryConfigSha:D,units:[sourceUnit],requiredChannels:[]};
+  const observation={source,sourceComplete:true,releasesComplete:true,channelsComplete:true,observedAt:NOW,
+    releases:[{...release,unitId,sourceSha:S,draft:false,immutable:true,evidenceDigest:file.sha256}],channels:[],consumptions:[],inFlightWaveKeys:[],unknownWriteKeys:[]};
+  const value={schemaVersion:1 as const,repositoryId,cycleId:cycle.id,source,observation,
+    provenance:[{path:file.path,digest:file.sha256,observedAt:NOW,sourceUrl:'https://api.github.com/repos/example/product'}]};
+  const archive={...completionFile(value),value,commit:D},records=[archive,start,raw];
+  const check=(publications:PublicationFile[]=[start,raw])=>publicationAlreadyCompleted(f.context,records,publications);
+  expect(check()).toBe(false);
+  cycle.completedEvidencePath=archive.path;
+  expect(check()).toBe(true);
+  expect(check([start])).toBe(false);
+  expect(check([start,{...raw,path:start.path}])).toBe(false);
+  const later={...raw.value,observedAt:'2027-01-01T00:00:00Z'};
+  expect(check([start,raw,{...publicationFile(later),commit:D,value:later}])).toBe(false);
+  const wrongTarget={...start.value,targetsDigest:digest('wrong')};
+  expect(check([{...publicationFile(wrongTarget),value:wrongTarget,commit:D},raw])).toBe(false);
+  cycle.publications.push({unitId:'different-unit',tag,sourceSha:S,manifestDigest:sourceUnit.manifestDigest,releaseId:50,
+    centralRunId:f.current.runId,centralRunAttempt:1,draftBeforeIds:[],firstSentAt:START,expectedBodyDigest:sourceUnit.notesDigest,observedAt:NOW});
+  expect(check()).toBe(false);
+  cycle.publications[0]!.unitId=unitId;
+  expect(check()).toBe(true);
+  expect(publicationAlreadyCompleted(f.context,[archive],[start,raw])).toBe(false);
+  unit.assets[0]!.size++;
+  expect(check()).toBe(false);
+});
 it('adopts a private start before the first write, ignores a lost response when the actual immutable bytes exist',async()=>{
   const f=fixture();let writes=0;
   const result=await invokePublication(f.context,f.current,[],f.store,f.productIo,f.centralIo,async()=>{

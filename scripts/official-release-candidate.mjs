@@ -29,7 +29,7 @@ const nativeComment = '<!-- release-please';
 export const nativeDraftBody = (version, body) => '## ' + version + '\n[steward-release-please]: #-->\n\n' + body;
 export const priorNativeDraftBody = (version, body) => '## ' + version + '\n-->\n\n' + body;
 export const legacyVersionHeading = /^#{2,} \[?\d+\.\d+\.\d+/;
-export const officialReleaseTitle = (repository, tag) => repository.split('/')[1] + ' ' + tag;
+export const candidateReleaseIdentity = (repository, tag) => repository.split('/')[1] + ' ' + tag;
 
 export function officialNotes(body) {
   requireCandidate(typeof body === 'string', 'BODY');
@@ -71,7 +71,7 @@ export function renderOfficialHomepage({ upstreamBody, repository, tag, template
   const first = lines.indexOf('---'), last = lines.lastIndexOf('---');
   const header = lines.slice(0, first).join('\n').trim();
   const footer = lines.slice(last + 1).join('\n').trim();
-  const releaseTitle = officialReleaseTitle(repository, tag);
+  const releaseTitle = candidateReleaseIdentity(repository, tag);
   const notesBody = renderConditionalNotes(template, notes, sourceLink, contributors).trimEnd();
   const nativeBody = nativeDraftBody(upstream.version, notesBody);
   const buildNotice = '请审阅下方版本说明。确认后合并，本次合并将启动该版本的正式构建。';
@@ -230,7 +230,7 @@ export function pullBinding(pull, product, number, botId) {
 
 export function verifyNotesUnit(notes, product, settings, ref) {
   const binding = officialUnit(settings, ref, product.defaultBranch, notes.version);
-  if (notes.releaseTitle !== undefined) requireCandidate(notes.releaseTitle === officialReleaseTitle(product.name, binding.tag), 'VERSION');
+  if (notes.releaseTitle !== undefined) requireCandidate(notes.releaseTitle === candidateReleaseIdentity(product.name, binding.tag), 'VERSION');
   return binding;
 }
 

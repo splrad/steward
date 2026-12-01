@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { EvidenceReadError, NativeEvidenceReader, nativeEvidenceTransport, nativeGhCommand } from '../packages/runner/dist/index.js';
-import { legacyVersionHeading, nativeDraftBody, priorNativeDraftBody, officialNotes, officialReleaseTitle, officialRef, officialRootSettings, verifyOfficialPull } from './official-release-candidate.mjs';
+import { legacyVersionHeading, nativeDraftBody, priorNativeDraftBody, officialNotes, candidateReleaseIdentity, officialRef, officialRootSettings, verifyOfficialPull } from './official-release-candidate.mjs';
 
 const pending = 'autorelease: pending';
 const tagged = 'autorelease: tagged';
@@ -156,10 +156,13 @@ async function releaseInventory(approval, facts, reader) {
     release = await reader.json(`releases/${matches[0].id}`);
     const legacy = legacyVersionHeading.test(facts.body);
     // Old approved notes include their native version heading. New approvals hash only the public text.
-    needsPresentation = !legacy && [nativeDraftBody, priorNativeDraftBody].some(format => release.body === format(approval.version, facts.body)) &&
-      [approval.version, 'v' + approval.version].includes(release.name);
-    requireFact(needsPresentation || release.body === facts.body &&
-      (legacy || release.name === officialReleaseTitle(approval.repository, approval.tag)), 'DRAFT_IDENTITY');
+    const name = 'v' + approval.version;
+    const nativeName = release.name === approval.version || release.name === name;
+    const nativeBody = [nativeDraftBody, priorNativeDraftBody].some(format => release.body === format(approval.version, facts.body));
+    const reviewed = release.body === facts.body;
+    requireFact(reviewed && (legacy || nativeName || release.name === candidateReleaseIdentity(approval.repository, approval.tag))
+      || !legacy && nativeName && nativeBody, 'DRAFT_IDENTITY');
+    needsPresentation = !legacy && (!reviewed || release.name !== name);
     requireFact(tag && release.id === matches[0].id && release.tag_name === approval.tag && release.author?.id === approval.appBotId
       && release.target_commitish === approval.sourceSha && release.prerelease === facts.prerelease
       && release.draft === true && release.immutable === false, 'DRAFT_IDENTITY');
@@ -313,7 +316,7 @@ async function presentOfficialDraft(approval, token, previous, output, dependenc
   };
   const draft = await read();
   if (draft.needsPresentation) {
-    const name = officialReleaseTitle(approval.repository, approval.tag);
+    const name = 'v' + approval.version;
     try {
       await command(['api', '--method', 'PATCH', `repos/${approval.repository}/releases/${draft.releaseId}`,
         '-f', 'tag_name=' + approval.tag, '-f', 'name=' + name, '-f', 'body=' + previous.body], token);

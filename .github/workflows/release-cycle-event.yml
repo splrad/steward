@@ -103,6 +103,7 @@ jobs:
       - name: Issue the product release installation token
         if: ${{ steps.official_plan.outputs.ready == 'true' }}
         id: official_token
+        continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           client-id: Iv23liuSr0qd4WLJdZhH
@@ -113,7 +114,7 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
       - name: Check the official branch-wide release scope
-        if: ${{ steps.official_plan.outputs.ready == 'true' }}
+        if: ${{ steps.official_token.outcome == 'success' }}
         id: official_preflight
         continue-on-error: true
         env:
@@ -145,6 +146,7 @@ jobs:
         run: node scripts/official-release.mjs present
       - name: business-release-coordinator
         env:
+          OFFICIAL_TOKEN_OUTCOME: ${{ steps.official_token.outcome }}
           OFFICIAL_PREFLIGHT_OUTCOME: ${{ steps.official_preflight.outcome }}
           OFFICIAL_PREFLIGHT_ERROR: ${{ steps.official_preflight.outputs.error }}
           STEWARD_CENTRAL_TOKEN: ${{ github.token }}

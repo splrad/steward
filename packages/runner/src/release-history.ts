@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {completionMatchesCycle,decodeCompletionArchive,reconcileCycleHistory,type CompletionArchive,type CycleCompletionFact,type CycleHistoryFact,type RepairDecisionFact} from '../../core/src/release-history.js';
 import {githubUnits,evaluateCompletion,type CycleRecord,type RepositoryRecord} from '../../core/src/release-observation.js';
+import {validatePublication} from './release-publication.js';
 import {readCycleDelivery} from './release-pipeline.js';
 import {verifyExecutionSource} from './release-run.js';
 import {archiveFile,NativeEvidenceReader,EvidenceReadError,nativeRunFact,type EvidenceContext,type EvidenceTransport} from './native-release-evidence.js';
@@ -31,7 +32,10 @@ export function publicationAlreadyCompleted(context:EvidenceContext, records:Pro
   const record=records.find(item=>item.path===cycle.completedEvidencePath);
   if(!record) return false;
   let fact:CycleCompletionFact;
-  try { fact=archivedCompletion(record,records,appBotId); }
+  try {
+    fact=archivedCompletion(record,records,appBotId);
+    for(const publication of publications) validatePublication(context,publication);
+  }
   catch { return false; } // The caller still reconciles this cycle against GitHub.
   const observed=Date.parse(fact.observation.observedAt);
   // A unit's completion archive may cite just one MATCH. Reconcile each individual
@@ -49,7 +53,7 @@ export function publicationAlreadyCompleted(context:EvidenceContext, records:Pro
         object.unitId===target.unitId && object.status==='MATCH' && cycle.units.some(unit=>unit.id===object.unitId && unit.releaseId===object.releaseId))));
   });
   return settled && cycle.publications.every(item=>starts.some(({value})=>value.centralRun.id===item.centralRunId
-    && value.centralRun.runAttempt===item.centralRunAttempt))
+    && value.centralRun.runAttempt===item.centralRunAttempt && value.targets.some((target:{unitId:string})=>target.unitId===item.unitId)))
     && fact.provenanceComplete && completionMatchesCycle(repositoryId,cycle,fact.source)
     && publications.every(item=>Date.parse(item.value.observedAt)<=observed)
     && cycle.publications.every(item=>Date.parse(item.observedAt)<=observed && Date.parse(item.firstSentAt)<=observed)

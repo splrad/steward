@@ -14,6 +14,8 @@ const push=sourceSha=>({kind:'push',repositoryId:product.id,sourceSha});
 const publication={kind:'publication',repositoryId:1296724484,productRepositoryId:product.id,runId:52,attempt:1};
 test('reports incomplete delivery after saving the coordinator result and allows ordinary waits',async()=>{
   const failure=async()=>{throw Error('OFFICIAL_RELEASE_DRAFT_IDENTITY');};
+  const token=await coordinatorResult(()=>assert.fail('publication without release token'),false,{OFFICIAL_TOKEN_OUTCOME:'failure'});
+  assert.deepEqual(token,{status:'BLOCKED',reason:'OFFICIAL_RELEASE_TOKEN_UNAVAILABLE',publishInvoked:false});
   const preflight=await coordinatorResult(()=>assert.fail('publication after failed preflight'),true,
     {OFFICIAL_PREFLIGHT_OUTCOME:'failure',OFFICIAL_PREFLIGHT_ERROR:'OFFICIAL_RELEASE_TAG_SOURCE'});
   assert.deepEqual(preflight,{status:'BLOCKED',reason:'OFFICIAL_RELEASE_TAG_SOURCE',publishInvoked:false});

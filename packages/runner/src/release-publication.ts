@@ -29,7 +29,7 @@ function targets(context:EvidenceContext,unitIds?:ReadonlySet<string>) {
     return {unitId:unit.id,tag:unit.tag,manifestDigest:unit.manifestDigest,bodyDigest:unit.notesDigest};
   }).sort((a,b)=>a.unitId.localeCompare(b.unitId));
 }
-function validate(context:EvidenceContext,file:PublicationFile) {
+export function validatePublication(context:EvidenceContext,file:PublicationFile) {
   const value=decodeNativePublication(Buffer.from(JSON.stringify(file.value)));
   const selected=context.cycle.workflowDelivery?new Set(value.targets.map(target=>target.unitId)):undefined;
   check(/^[a-f0-9]{40}$/.test(file.commit)&&publicationFile(value).path===file.path&&value.repositoryId===context.repositoryId
@@ -108,7 +108,7 @@ function outcome(proofs:NativePublication['objects'],terminal:boolean) {
 /** Re-read every real central attempt. Only product-private adopted starts prove this product was invoked. */
 export async function inspectPublications(context:EvidenceContext,history:PublicationFile[],productIo:EvidenceTransport,centralIo:EvidenceTransport,observedAt:string) {
   const native:NativeAttemptSet={complete:true,runs:[],attempts:[]},files:ArchiveFile[]=[],missing:string[]=[],archived:ArchivedAttempt[]=[];
-  const records=history.filter(file=>file.value.cycleId===context.cycle.id).map(file=>({file,value:validate(context,file)}));
+  const records=history.filter(file=>file.value.cycleId===context.cycle.id).map(file=>({file,value:validatePublication(context,file)}));
   const starts=records.filter(record=>record.value.startEvidencePath===null);
   const ids=[...new Set([...starts.map(record=>record.value.centralRun.id),...context.cycle.publications.map(item=>item.centralRunId)])];
   for(const id of ids) {
@@ -167,7 +167,7 @@ export async function inspectPublications(context:EvidenceContext,history:Public
 export async function invokePublication(context:EvidenceContext,current:CentralInvocation,history:PublicationFile[],store:EvidenceStore,
   productIo:EvidenceTransport,centralIo:EvidenceTransport,publish:()=>Promise<void>,observedAt:string,clock=()=>new Date().toISOString(),
   unitIds?:ReadonlySet<string>) {
-  if(history.some(file=>validate(context,file).centralRun.id===current.runId&&file.value.centralRun.runAttempt===current.runAttempt))
+  if(history.some(file=>validatePublication(context,file).centralRun.id===current.runId&&file.value.centralRun.runAttempt===current.runAttempt))
     return {status:'WAIT',reason:'PUBLICATION_ALREADY_INVOKED',publishInvoked:false};
   const actual=await centralAttempt(centralIo,current.runId,current.runAttempt,current),jobs=actual.jobs.filter(job=>job.name==='release-coordinator');
   check(jobs.length===1&&actual.run.status==='in_progress','current central invocation');

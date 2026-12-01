@@ -107,8 +107,8 @@ for (const prior of [true, false]) test('formats and resumes the verified ' + (p
   Object.assign(f.draft,{name:'v1.2.3',body:native});
   let writes=0;
   const command=async args=>{
-    assert.deepEqual(args,['api','--method','PATCH','repos/splrad/Example/releases/2','-f','tag_name=v1.2.3','-f','name='+title,'-f','body='+notes]);
-    Object.assign(f.draft,{name:title,body:notes});
+    assert.deepEqual(args,['api','--method','PATCH','repos/splrad/Example/releases/2','-f','tag_name=v1.2.3','-f','name=v1.2.3','-f','body='+notes]);
+    Object.assign(f.draft,{name:'v1.2.3',body:notes});
     writes++;
     throw Error('response lost');
   };
@@ -120,6 +120,10 @@ for (const prior of [true, false]) test('formats and resumes the verified ' + (p
   assert.deepEqual(await finish(),{releaseId:2,body:notes,prerelease:false});
   assert.equal(writes,1);
   assert.deepEqual(await readBoundOfficialDraft({...selected,releaseId:2},f.reader),{releaseId:2,body:notes,prerelease:false});
+  f.draft.name=title;
+  await finish();
+  assert.equal(f.draft.name,'v1.2.3');
+  assert.equal(writes,2);
   f.draft.name='wrong';
   await assert.rejects(finish(),/DRAFT_IDENTITY/);
 });
