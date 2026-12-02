@@ -11,7 +11,13 @@ Steward 使用 `mise.toml`、`mise.lock` 及 `.mise/locks/` 统一管理 Node.js
 ```powershell
 $env:MISE_SAFE = '1'
 $env:MISE_NODE_COMPILE = 'false'
-mise install --locked
+# 在已核验的 Steward 检出中安装；配置只对本次安装进程生效。
+pwsh -NoProfile -Command {
+    $env:MISE_GLOBAL_CONFIG_FILE = (Resolve-Path -LiteralPath mise.toml).Path
+    $env:MISE_LOCKED_VERIFY_PROVENANCE = '1'
+    mise install --locked
+    exit $LASTEXITCODE
+}
 if ($LASTEXITCODE -ne 0) { throw '工具安装失败' }
 mise exec -- npm ci --ignore-scripts
 if ($LASTEXITCODE -ne 0) { throw '依赖安装失败' }
@@ -20,6 +26,8 @@ if ($LASTEXITCODE -ne 0) { throw '构建失败' }
 mise exec -- npm run verify
 if ($LASTEXITCODE -ne 0) { throw '验证失败' }
 ```
+
+中央工作流安装工具时，将当次受审 Steward 检出的 `mise.toml` 通过步骤级 `MISE_GLOBAL_CONFIG_FILE` 提供给 mise，并开启 `MISE_SAFE` 和 `MISE_LOCKED_VERIFY_PROVENANCE`。这样下载地址、摘要和已登记的来源证明来自同一份 `mise.lock`；即使发布方为同一版本重新打包，原运行仍可使用锁中记录且仍可获取的构建。组织验证使用 `policy`，产品发布使用已选定的 `controller`。候选仓库的工具配置继续在单独的检查中处理。工具更新通过依赖更新 PR 递交新的构建记录。
 
 `npm run verify` 会运行仓库测试、类型检查、配置验证、生成文件验证和工作流验证。针对性改动可以只运行相关检查，但要在 Pull Request 中说明未运行的项目。
 

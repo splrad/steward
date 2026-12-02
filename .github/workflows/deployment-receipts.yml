@@ -25,6 +25,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
@@ -57,6 +59,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
@@ -89,6 +93,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
@@ -123,6 +129,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
