@@ -9,6 +9,49 @@ it('discovers current native workflows and actual product templates without a wo
   expect(files).toContain('templates/release/steward-release-publish.yml');
   expect(files).not.toContain('.github/workflows/pr-validation.yml');
 });
+it('installs locked artifacts only from the selected Steward checkout', async () => {
+  const workflows = await discoverWorkflowFiles(process.cwd(), true);
+  for (const file of workflows.filter(path => path.startsWith('.github/workflows/') || path.startsWith('templates/release/'))) {
+    const workflow = YAML.parse(await readFile(file, 'utf8'));
+    for (const job of Object.values(workflow.jobs ?? {}) as any[]) {
+      const steps = job.steps ?? [];
+      for (const [index, step] of steps.entries()) {
+        const miseAction = step.uses?.startsWith('jdx/mise-action@');
+        const sourceInstall = file === '.github/workflows/steward-source.yml' && step.run?.includes("'mise', 'install', '--locked'");
+        if ((!miseAction || step.with?.install === false) && !sourceInstall) continue;
+
+        const env = {...workflow.env, ...job.env, ...step.env};
+        if (file === '.github/workflows/pr-validation-native.yml' && step.id === 'settings-mise') {
+          // The proposed settings toolchain belongs to the candidate, outside the trusted policy checkout.
+          expect(env.MISE_GLOBAL_CONFIG_FILE).toBeUndefined();
+          continue;
+        }
+        const root = file.startsWith('templates/release/') ? 'controller'
+          : file === '.github/workflows/pr-validation-native.yml' || sourceInstall ? 'policy' : '.';
+        const config = root === '.' ? 'mise.toml' : root + '/mise.toml';
+        expect(step.with?.working_directory ?? step['working-directory'] ?? '.', file).toBe(root);
+        expect(step.env, file).toMatchObject({
+          MISE_GLOBAL_CONFIG_FILE: '${{ github.workspace }}/' + config,
+          MISE_SAFE: '1',
+          MISE_LOCKED_VERIFY_PROVENANCE: '1',
+        });
+        const checkout = steps.slice(0, index).filter((s: any) =>
+          s.uses?.startsWith('actions/checkout@') && (s.with?.path ?? '.') === root).at(-1);
+        expect(checkout, file).toBeDefined();
+        if (root === '.') {
+          expect(checkout.with?.repository, file).toBeUndefined();
+          expect(['${{ github.workflow_sha }}', '${{ github.sha }}'], file).toContain(checkout.with.ref);
+        }
+        if (root === 'controller') expect(checkout.with.repository, file).toBe('splrad/steward');
+        if (root === 'policy' && !sourceInstall) {
+          expect(checkout.with, file).toMatchObject({repository:'${{ job.workflow_repository }}', ref:'${{ job.workflow_sha }}'});
+        }
+        if (sourceInstall) expect(checkout.with.ref, file).toBe('${{ github.event.pull_request.base.sha || github.sha }}');
+      }
+    }
+  }
+});
+
 it('uses platform workflow provenance and readonly validation jobs',async()=>{
   const d=YAML.parse(await readFile('.github/workflows/pr-validation-native.yml','utf8'));
   for(const [id,job] of Object.entries(d.jobs) as [string,any][])for(const step of job.steps){
