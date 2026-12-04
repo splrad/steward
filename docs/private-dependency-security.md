@@ -24,11 +24,11 @@ Node 使用官方发行清单/校验和及 security-wg 公告；mise 使用供�
 
 ## 固定临时锁例外
 
-仅 splrad/steward-settings 可采用已批准的 safe-settings 3.0.0 源码 `a9a1f366ad6a738b55682d346d94f8d6c4893b09` 临时锁修复。私仓保存单份 `safe-settings/upstream-package-lock.patch` 与 `safe-settings/upstream-lock-exception.json`，中央策略固定 manifest SHA-256。manifest 绑定官方源码、原锁、补丁及结果锁摘要，不复制完整依赖版本清单或上游源码。
+管理员仓的 `safe-settings/upstream-lock-exception.json` 和单份 `safe-settings/upstream-package-lock.patch` 共同描述临时修复。对 schema 2，中央批准记录在 `runtimePreparations` 中同时绑定 manifest 和安装准备脚本的 SHA-256。manifest 绑定官方仓库以及上游 package.json、原锁、补丁、有效锁的四个摘要。依赖变化需要重新审查，轮换时保留 base 和 head 各自需要的批准记录。
 
-检查分别从 base/head Git blob 取得两文件，以原始上游锁重建有效锁，再执行同一 OSV 清单对账和风险比较。Git 原生 patch 解析只接受一个 package-lock.json 文本目标；缺失配对、错误来源/摘要、额外目标、应用失败或结果摘要不符均阻断。两文件均不存在时继续扫描官方原锁；存在补丁而没有运行入口同样阻断。安装 workflow 校验同一 manifest、原锁、补丁和结果锁后才运行 npm ci --ignore-scripts；该步骤不接收治理 App 凭据。安装行为依旧由受保护 PR 审查确认，检查器不解释候选 shell。
+每次使用 schema 2 时，检查器读取实际 checkout 的完整 SHA 和同一 YAML 标量上的版本注释，在上游仓核验已发布的稳定 GitHub Release，并解析实际 tag 指向的 commit。检查器核对 npm ci 前的准备步骤，分别从准确的 base/head 重建并扫描有效锁。源码升级继续通过受保护 PR 审查。四项摘要一致的正式版本可以复用同一份补丁。旧 schema 1 只接受原有中央 manifest 摘要及其中的准确源码 SHA，以便验证迁移前的快照。
 
-SPLRAD 治理维护者负责跟踪上游正式修复并维护此临时例外。每次换源须重新审查，禁止静默重基；官方原锁消除对应风险且通过同等扫描和兼容测试后，在受审变更中移除补丁、安装步骤、中央专用配置及合同例外。低/中风险仍如实报告，不把 high/critical 清零称作零漏洞。
+正式同步使用受审 checkout 的完整 SHA，在安装前核对 manifest 和四项内容摘要。补丁必须只修改 package-lock.json。扫描失败、无法验证来源或任何摘要不符均阻断复用。维护者负责跟踪上游修复；官方原锁消除对应风险并通过扫描和兼容测试后，在受审变更中移除补丁、manifest、应用步骤及专用批准。没有锁例外文件时继续扫描原锁，低、中风险保留在报告中。
 
 Linux扫描容器保留cap-drop=ALL、no-new-privileges及只读输入/rootfs；专用输出目录设为0770，仅追加runner主组使固定镜像可写该目录。Windows沿用其原生挂载权限。工具失败在私有摘要记录退出码、signal、错误码及截断且去除已知凭据值的stderr，Docker另标记scanner/reporter入口；工具错误始终失败，不作为干净扫描。
 
