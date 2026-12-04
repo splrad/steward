@@ -26,7 +26,7 @@ Node 使用官方发行清单/校验和及 security-wg 公告；mise 使用供�
 
 管理员仓的 `safe-settings/upstream-lock-exception.json` 和单份 `safe-settings/upstream-package-lock.patch` 共同描述临时修复。对 schema 2，中央批准记录在 `runtimePreparations` 中同时绑定 manifest 和安装准备脚本的 SHA-256。manifest 绑定官方仓库以及上游 package.json、原锁、补丁、有效锁的四个摘要。依赖变化需要重新审查，轮换时保留 base 和 head 各自需要的批准记录。
 
-每次使用 schema 2 时，检查器读取实际 checkout 的完整 SHA 和同一 YAML 标量上的版本注释，在上游仓核验已发布的稳定 GitHub Release，并解析实际 tag 指向的 commit。检查器核对 npm ci 前的准备步骤，分别从准确的 base/head 重建并扫描有效锁。源码升级继续通过受保护 PR 审查。四项摘要一致的正式版本可以复用同一份补丁。旧 schema 1 只接受原有中央 manifest 摘要及其中的准确源码 SHA，以便验证迁移前的快照。
+每次使用 schema 2 时，检查器读取实际 checkout 的完整 SHA 和同一 YAML 标量上的版本注释，在上游仓核验已发布的稳定 GitHub Release，并解析实际 tag 指向的 commit。受管工作流的 npm 入口为同一上游目录中的一次锁定安装和随后一次 full-sync。检查器核对安装命令、执行条件、工作目录及其前一步受审准备脚本，分别从准确的 base/head 重建并扫描有效锁。源码升级继续通过受保护 PR 审查。四项摘要一致的正式版本可以复用同一份补丁。旧 schema 1 只接受原有中央 manifest 摘要及其中的准确源码 SHA，以便验证迁移前的快照。
 
 正式同步使用受审 checkout 的完整 SHA，在安装前核对 manifest 和四项内容摘要。补丁必须只修改 package-lock.json。扫描失败、无法验证来源或任何摘要不符均阻断复用。维护者负责跟踪上游修复；官方原锁消除对应风险并通过扫描和兼容测试后，在受审变更中移除补丁、manifest、应用步骤及专用批准。没有锁例外文件时继续扫描原锁，低、中风险保留在报告中。
 

@@ -16,6 +16,7 @@ import {assertActionInputs,reusableActions,verifyReusableLock} from './private-r
 import {miseFindings} from './private-tool-security.mjs';
 import {scanTools,publicBytes} from './private-tool-security.mjs';
 import {effectiveLock} from './private-lock-exception.mjs';
+import {callsNpm} from './settings-mise-runtime.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 export function run(command,args,cwd,env,accepted=[0]){
   const r=spawnSync(command,args,{cwd,env,encoding:'utf8',shell:false,windowsHide:true,timeout:180000,maxBuffer:64*1024*1024});
@@ -55,25 +56,40 @@ export function upstreamReference(text,item){
   const document = YAML.parseDocument(text);
   if (document.errors.length) throw document.errors[0];
   const matches = [];
-  for (const [jobName,job] of Object.entries(document.toJS().jobs ?? {})) for (const [index,step] of (job.steps ?? []).entries()) {
+  const workflow = document.toJS();
+  for (const [jobName,job] of Object.entries(workflow.jobs ?? {})) for (const [index,step] of (job.steps ?? []).entries()) {
     if(step.with?.repository!==item.upstream&&step.with?.path?.startsWith('.safe-settings-code'))assert(false,'UPSTREAM_PATH_COLLISION');
     if(step.with?.repository===item.upstream){
       assert(/^actions\/checkout@[a-f0-9]{40}$/.test(step.uses??''),'UPSTREAM_CHECKOUT');
       assert(step.with.path==='.safe-settings-code','UPSTREAM_PATH');
       assert(/^[a-f0-9]{40}$/.test(step.with.ref??''),'UPSTREAM_SHA');
       const ref = document.getIn(['jobs',jobName,'steps',index,'with','ref'],true);
-      matches.push({sha:step.with.ref, tag:ref?.comment?.trim(), followingSteps:job.steps.slice(index+1)});
+      matches.push({sha:step.with.ref, tag:ref?.comment?.trim(), workflow,job,checkout:step});
     }
   }
   assert(matches.length===1,'UPSTREAM_REFERENCE');return matches[0];
 }
 // Resolve the actual tag ref. A same-named branch or a release's target branch is not the tag.
 export async function verifyUpstreamRelease(source, item, preparation, get) {
-  const {tag,sha,followingSteps} = source;
+  const {tag,sha,workflow,job,checkout} = source;
   assert(typeof tag === 'string' && /^v?\d+\.\d+\.\d+$/.test(tag) && semver.valid(tag), 'LOCK_EXCEPTION_RELEASE_TAG');
-  const install = followingSteps.findIndex(step => /^npm\s+ci(?:\s|$)/.test(step.run ?? ''));
-  const step = followingSteps[install-1];
-  assert(step && step.shell === 'bash' && step['working-directory'] === preparation.directory
+  const npmSteps = Object.values(workflow.jobs).flatMap(job => (job.steps ?? []).filter(callsNpm));
+  const [install,sync] = npmSteps;
+  const index = job.steps.indexOf(install);
+  const step = job.steps[index-1];
+  const defaults = {...workflow.defaults?.run,...job.defaults?.run};
+  const effectiveDirectory = step => step['working-directory'] ?? defaults['working-directory'];
+  assert(checkout.if === undefined && !checkout['continue-on-error'] && !checkout.env
+    && Object.keys(checkout.with).every(key => ['repository','ref','path','persist-credentials','fetch-depth'].includes(key)),
+    'LOCK_EXCEPTION_CHECKOUT');
+  assert(npmSteps.length === 2 && index > job.steps.indexOf(checkout) && job.steps.indexOf(sync) > index
+    && install.run.trim() === 'npm ci --ignore-scripts --no-audit --no-fund' && sync.run.trim() === 'npm run full-sync'
+    && [install,sync].every(step => effectiveDirectory(step) === preparation.directory
+      && step.if === undefined && !step['continue-on-error'])
+    && ['bash','sh'].includes(install.shell ?? defaults.shell ?? 'bash')
+    && !Object.keys(install.env ?? {}).length,
+    'LOCK_EXCEPTION_INSTALL');
+  assert(step && step.shell === 'bash' && effectiveDirectory(step) === preparation.directory
     && step.if === undefined && !step['continue-on-error'] && !Object.keys(step.env ?? {}).length
     && typeof step.run === 'string' && hash(step.run.trimEnd()) === preparation.sha256, 'LOCK_EXCEPTION_RUNTIME_STEP');
   const root = '/repos/' + item.upstream;

@@ -522,7 +522,10 @@ test('content approval follows the checkout tag to the released commit and check
   const preparation = {directory:'.safe-settings-code',sha256:createHash('sha256').update(code).digest('hex')};
   const checkout = {uses:'actions/checkout@'+SHA,with:{repository:item.upstream,ref:OTHER,path:preparation.directory}};
   const step = {shell:'bash','working-directory':preparation.directory,run:code};
-  const workflow = YAML.stringify({jobs:{sync:{steps:[checkout,step,{run:'npm ci'}]}}});
+  const install = {run:'npm ci --ignore-scripts --no-audit --no-fund'};
+  const sync = {run:'npm run full-sync'};
+  const job = {defaults:{run:{'working-directory':preparation.directory}},steps:[checkout,step,install,sync]};
+  const workflow = YAML.stringify({jobs:{sync:job}});
   const tag = '3.0.1';
   const source = upstreamReference(workflow.replace('ref: '+OTHER,'ref: '+OTHER+' # '+tag),item);
   assert.equal(source.tag,tag);
@@ -541,9 +544,24 @@ test('content approval follows the checkout tag to the released commit and check
   for (const options of [{release:{draft:true}},{release:{prerelease:true}},{release:{tag_name:'other'}},
     {ref:{ref:'refs/heads/'+tag}},{ref:{object:{type:'commit',sha:SHA}}},{source:{tag:'3.0.1-rc.1'}},
     {source:{tag:undefined}}]) await assert.rejects(attempt(options),/LOCK_EXCEPTION_RELEASE/);
-  for (const followingSteps of [[],[{...step,if:'false'},{run:'npm ci'}],
-    [{...step,run:'echo stale'},{run:'npm ci'}],[{run:'npm ci'},step]]) {
-    await assert.rejects(attempt({source:{followingSteps}}),/LOCK_EXCEPTION_RUNTIME_STEP/);
+  const changed = (steps,otherJobs={}) => {
+    const jobs = {sync:{...job,steps},...otherJobs};
+    const text = YAML.stringify({jobs}).replace('ref: '+OTHER,'ref: '+OTHER+' # '+tag);
+    return attempt({source:upstreamReference(text,item)});
+  };
+  for (const invalid of [{if:'false'},{'working-directory':'other'},{'continue-on-error':true},
+    {env:{NPM_CONFIG_IGNORE_SCRIPTS:'false'}},{run:install.run+'\necho extra'},{run:'npm ci'},{shell:'pwsh'}]) {
+    await assert.rejects(changed([checkout,step,{...install,...invalid},sync]),/LOCK_EXCEPTION_INSTALL/);
+  }
+  for (const steps of [[checkout,step,install,install,sync],[checkout,step,install,sync,install],
+    [step,install,checkout,sync],[checkout,step,install,{...sync,'working-directory':'other'}]]) {
+    await assert.rejects(changed(steps),/LOCK_EXCEPTION_INSTALL/);
+  }
+  await assert.rejects(changed(job.steps,{other:{steps:[install]}}),/LOCK_EXCEPTION_INSTALL/);
+  await assert.rejects(changed([{...checkout,if:'false'},step,install,sync]),/LOCK_EXCEPTION_CHECKOUT/);
+  await assert.rejects(changed([checkout,step,install,{...sync,if:'always()'}]),/LOCK_EXCEPTION_INSTALL/);
+  for (const invalid of [{if:'false'},{run:'echo stale'}]) {
+    await assert.rejects(changed([checkout,{...step,...invalid},install,sync]),/LOCK_EXCEPTION_RUNTIME_STEP/);
   }
 });
 

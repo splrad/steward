@@ -9,7 +9,7 @@ import {assert} from './private-dependency-policy.mjs';
 
 const filterKeys = ['MISE_ENABLE_TOOLS', 'MISE_DISABLE_TOOLS'];
 const miseAction = /^jdx\/mise-action@[a-f0-9]{40}$/;
-const callsNpm = step => typeof step.run === 'string' && /\bnpm\b/i.test(step.run);
+export const callsNpm = step => typeof step.run === 'string' && /\bnpm\b/i.test(step.run);
 const when = step => String(step.if ?? 'success()').trim().replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/,'$1');
 
 function directNpm(run) {
