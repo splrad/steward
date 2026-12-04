@@ -517,14 +517,15 @@ test('fixed lock exception reconstructs bytes and rejects missing, mismatched or
 
 
 test('content approval follows the checkout tag to the released commit and checks its installer', async () => {
-  const item = policy.administrators[0];
   const code = 'echo fixture';
-  const preparation = {directory:'.safe-settings-code',sha256:createHash('sha256').update(code).digest('hex')};
+  const preparation = {phase:'after-install',directory:'.safe-settings-code',sha256:createHash('sha256').update(code).digest('hex')};
+  const item = {...policy.administrators[0],runtimePreparations:[preparation]};
+  const [root,tools] = syncFixture().jobs.sync.steps;
   const checkout = {uses:'actions/checkout@'+SHA,with:{repository:item.upstream,ref:OTHER,path:preparation.directory}};
   const step = {shell:'bash','working-directory':preparation.directory,run:code};
   const install = {run:'npm ci --ignore-scripts --no-audit --no-fund'};
   const sync = {run:'npm run full-sync'};
-  const job = {defaults:{run:{'working-directory':preparation.directory}},steps:[checkout,step,install,sync]};
+  const job = {defaults:{run:{'working-directory':preparation.directory}},steps:[root,checkout,tools,step,install,sync]};
   const workflow = YAML.stringify({jobs:{sync:job}});
   const tag = '3.0.1';
   const source = upstreamReference(workflow.replace('ref: '+OTHER,'ref: '+OTHER+' # '+tag),item);
@@ -537,6 +538,8 @@ test('content approval follows the checkout tag to the released commit and check
     if (path === root+'/releases/tags/'+tag) return {...release,...options.release};
     if (path === root+'/git/ref/tags/'+tag) return {...ref,...options.ref};
     if (path === root+'/git/tags/'+SHA) return {sha:SHA,object:commit};
+    if (path === root+'/git/trees/'+OTHER) return {truncated:false,tree:[
+      ...['package.json','package-lock.json'].map(path => ({path,type:'blob',mode:'100644'})),...(options.extraInputs??[])]};
     throw Error('unexpected request '+path);
   });
   assert.deepEqual(await attempt(),{tag,sha:OTHER});
@@ -544,6 +547,9 @@ test('content approval follows the checkout tag to the released commit and check
   for (const options of [{release:{draft:true}},{release:{prerelease:true}},{release:{tag_name:'other'}},
     {ref:{ref:'refs/heads/'+tag}},{ref:{object:{type:'commit',sha:SHA}}},{source:{tag:'3.0.1-rc.1'}},
     {source:{tag:undefined}}]) await assert.rejects(attempt(options),/LOCK_EXCEPTION_RELEASE/);
+  for (const path of ['npm-shrinkwrap.json','.npmrc']) {
+    await assert.rejects(attempt({extraInputs:[{path}]}),/LOCK_EXCEPTION_NPM_INPUTS/);
+  }
   const changed = (steps,otherJobs={}) => {
     const jobs = {sync:{...job,steps},...otherJobs};
     const text = YAML.stringify({jobs}).replace('ref: '+OTHER,'ref: '+OTHER+' # '+tag);
@@ -560,6 +566,15 @@ test('content approval follows the checkout tag to the released commit and check
   await assert.rejects(changed(job.steps,{other:{steps:[install]}}),/LOCK_EXCEPTION_INSTALL/);
   await assert.rejects(changed([{...checkout,if:'false'},step,install,sync]),/LOCK_EXCEPTION_CHECKOUT/);
   await assert.rejects(changed([checkout,step,install,{...sync,if:'always()'}]),/LOCK_EXCEPTION_INSTALL/);
+  for (const extra of [{run:'echo extra',shell:'bash'},{uses:'org/other@'+SHA}]) {
+    await assert.rejects(changed([root,checkout,tools,extra,step,install,sync]),/MISE_RUNTIME_UNMODELED/);
+  }
+  for (const env of [{NODE_OPTIONS:'--inspect'},{NPM_CONFIG_PREFIX:'other'}]) {
+    for (const doc of [{env,jobs:{sync:job}},{jobs:{sync:{...job,env}}}]) {
+      const text = YAML.stringify(doc).replace('ref: '+OTHER,'ref: '+OTHER+' # '+tag);
+      await assert.rejects(attempt({source:upstreamReference(text,item)}),/SHELL_OVERRIDE|INSTALL_ENV/);
+    }
+  }
   for (const invalid of [{if:'false'},{run:'echo stale'}]) {
     await assert.rejects(changed([checkout,{...step,...invalid},install,sync]),/LOCK_EXCEPTION_RUNTIME_STEP/);
   }

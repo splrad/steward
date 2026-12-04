@@ -16,7 +16,7 @@ import {assertActionInputs,reusableActions,verifyReusableLock} from './private-r
 import {miseFindings} from './private-tool-security.mjs';
 import {scanTools,publicBytes} from './private-tool-security.mjs';
 import {effectiveLock} from './private-lock-exception.mjs';
-import {callsNpm} from './settings-mise-runtime.mjs';
+import {callsNpm,syncMiseDocument} from './settings-mise-runtime.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 export function run(command,args,cwd,env,accepted=[0]){
   const r=spawnSync(command,args,{cwd,env,encoding:'utf8',shell:false,windowsHide:true,timeout:180000,maxBuffer:64*1024*1024});
@@ -80,6 +80,7 @@ export async function verifyUpstreamRelease(source, item, preparation, get) {
   const defaults = {...workflow.defaults?.run,...job.defaults?.run};
   const effectiveDirectory = step => step['working-directory'] ?? defaults['working-directory'];
   assert(checkout.if === undefined && !checkout['continue-on-error'] && !checkout.env
+    && !job.steps.slice(job.steps.indexOf(checkout)+1,index).some(step => step.uses?.startsWith('actions/checkout@'))
     && Object.keys(checkout.with).every(key => ['repository','ref','path','persist-credentials','fetch-depth'].includes(key)),
     'LOCK_EXCEPTION_CHECKOUT');
   assert(npmSteps.length === 2 && index > job.steps.indexOf(checkout) && job.steps.indexOf(sync) > index
@@ -92,6 +93,11 @@ export async function verifyUpstreamRelease(source, item, preparation, get) {
   assert(step && step.shell === 'bash' && effectiveDirectory(step) === preparation.directory
     && step.if === undefined && !step['continue-on-error'] && !Object.keys(step.env ?? {}).length
     && typeof step.run === 'string' && hash(step.run.trimEnd()) === preparation.sha256, 'LOCK_EXCEPTION_RUNTIME_STEP');
+  // The exception applies on push and to both PR snapshots, even when the tool lock is unchanged.
+  syncMiseDocument(workflow,item);
+  const inherited = {...workflow.env,...job.env};
+  assert(Object.keys(inherited).every(key => ['MISE_SAFE','MISE_LOCKED','MISE_NODE_COMPILE',
+    'MISE_ENABLE_TOOLS','MISE_DISABLE_TOOLS'].includes(key)), 'LOCK_EXCEPTION_INSTALL_ENV');
   const root = '/repos/' + item.upstream;
   const release = await get(root + '/releases/tags/' + tag);
   assert(release.tag_name === tag && release.draft === false && release.prerelease === false, 'LOCK_EXCEPTION_RELEASE');
@@ -105,6 +111,11 @@ export async function verifyUpstreamRelease(source, item, preparation, get) {
     object = annotated.object;
   }
   assert(object?.type === 'commit' && object.sha === sha, 'LOCK_EXCEPTION_RELEASE_COMMIT');
+  const tree = await get(root + '/git/trees/' + sha);
+  assert(tree.truncated === false && Array.isArray(tree.tree)
+    && ['package.json','package-lock.json'].every(name => tree.tree.some(entry =>
+      entry.path === name && entry.type === 'blob' && entry.mode === '100644'))
+    && !tree.tree.some(entry => ['.npmrc','npm-shrinkwrap.json'].includes(entry.path)), 'LOCK_EXCEPTION_NPM_INPUTS');
   return {tag,sha};
 }
 async function upstreamFiles(item,sha,directory,token){

@@ -101,7 +101,10 @@ function runnableLock(config, lock, node, npm, graph) {
 }
 
 export function syncMiseProfile(bytes, contract = {}) {
-  const doc = YAML.parse(bytes.toString());
+  return syncMiseDocument(YAML.parse(bytes.toString()), contract);
+}
+
+export function syncMiseDocument(doc, contract) {
   const setups = Object.values(doc.jobs ?? {}).flatMap(job =>
     (job.steps ?? []).filter(step => miseAction.test(step.uses ?? '')).map(step => ({job, step})));
   assert(setups.length === 1, 'MISE_RUNTIME_REQUIRED');
