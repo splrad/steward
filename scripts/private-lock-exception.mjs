@@ -6,15 +6,30 @@ import {spawnSync} from 'node:child_process';
 import {assert} from './private-dependency-policy.mjs';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 // Fixed data-only exception. The caller supplies blobs from each exact Git snapshot.
-export async function effectiveLock({item,sourceSha,directory,manifest,patch}){
+export async function effectiveLock({item,sourceSha,directory,manifest,patch,verifyRelease}){
   if(manifest===null&&patch===null)return null;
   const approved=item.lockException;
   assert(approved&&manifest&&patch,'LOCK_EXCEPTION_FILES');
-  assert(hash(manifest)===approved.manifestSha256,'LOCK_EXCEPTION_MANIFEST_HASH');
-  const value=JSON.parse(manifest.toString());
-  assert(Object.keys(value).sort().join(',')==='effectiveLockSha256,originalLockSha256,patchSha256,schemaVersion,sourceSha,upstream'
-    &&value.schemaVersion===1,'LOCK_EXCEPTION_SCHEMA');
-  assert(value.upstream===item.upstream&&value.sourceSha===sourceSha,'LOCK_EXCEPTION_SOURCE');
+  const manifestSha256 = hash(manifest);
+  const value = JSON.parse(manifest.toString());
+  const fields = ['effectiveLockSha256','originalLockSha256','patchSha256','schemaVersion','upstream'];
+  let release;
+  if (value.schemaVersion === 1) {
+    assert(manifestSha256 === approved.manifestSha256, 'LOCK_EXCEPTION_MANIFEST_HASH');
+    fields.push('sourceSha');
+    assert(value.sourceSha === sourceSha, 'LOCK_EXCEPTION_SOURCE');
+  } else {
+    assert(value.schemaVersion === 2, 'LOCK_EXCEPTION_SCHEMA');
+    const preparation = item.runtimePreparations?.find(step => step.manifestSha256 === manifestSha256);
+    assert(preparation, 'LOCK_EXCEPTION_MANIFEST_HASH');
+    fields.push('packageJsonSha256');
+    const packageJson = await readFile(join(directory,'package.json'));
+    assert(hash(packageJson) === value.packageJsonSha256, 'LOCK_EXCEPTION_PACKAGE_HASH');
+    release = await verifyRelease(preparation);
+    assert(release.sha === sourceSha, 'LOCK_EXCEPTION_RELEASE_COMMIT');
+  }
+  assert(Object.keys(value).sort().join(',') === fields.sort().join(','), 'LOCK_EXCEPTION_SCHEMA');
+  assert(value.upstream === item.upstream, 'LOCK_EXCEPTION_SOURCE');
   for(const key of ['originalLockSha256','patchSha256','effectiveLockSha256'])assert(/^[a-f0-9]{64}$/.test(value[key]),'LOCK_EXCEPTION_HASH_FORMAT');
   const original=await readFile(join(directory,'package-lock.json'));
   assert(hash(original)===value.originalLockSha256,'LOCK_EXCEPTION_ORIGINAL_HASH');
@@ -34,6 +49,6 @@ export async function effectiveLock({item,sourceSha,directory,manifest,patch}){
     const effective=await readFile(join(temporary,'package-lock.json'));
     assert(hash(effective)===value.effectiveLockSha256,'LOCK_EXCEPTION_RESULT_HASH');
     JSON.parse(effective.toString());await writeFile(join(directory,'package-lock.json'),effective);
-    return {...value,manifestSha256:hash(manifest),manifestPath:approved.manifestPath,patchPath:approved.patchPath};
+    return {...value,...(release ? {release} : {}),manifestSha256,manifestPath:approved.manifestPath,patchPath:approved.patchPath};
   }finally{await rm(temporary,{recursive:true,force:true});}
 }

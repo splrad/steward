@@ -18,6 +18,13 @@
           "directory": ".safe-settings-code",
           "phase": "after-install",
           "sha256": "6ba93f29d30cfc270454892c8e07298214f3b27f0456103880abd07b2c8d290d"
+        },
+        {
+          "purpose": "Apply the reviewed content-bound upstream package lock exception",
+          "directory": ".safe-settings-code",
+          "phase": "after-install",
+          "sha256": "d60e2dd621e1bf6babaa8edccb14c25da82ca30100a185bbfd39284e69cff7c3",
+          "manifestSha256": "1afc2e99d94e5f809283720622ae5f1c5cbccf5039c2353a5096bae4d9538268"
         }
       ],
       "lockException": {

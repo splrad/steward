@@ -16,6 +16,7 @@ import {assertActionInputs,reusableActions,verifyReusableLock} from './private-r
 import {miseFindings} from './private-tool-security.mjs';
 import {scanTools,publicBytes} from './private-tool-security.mjs';
 import {effectiveLock} from './private-lock-exception.mjs';
+import {callsNpm,syncMiseDocument} from './settings-mise-runtime.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 export function run(command,args,cwd,env,accepted=[0]){
   const r=spawnSync(command,args,{cwd,env,encoding:'utf8',shell:false,windowsHide:true,timeout:180000,maxBuffer:64*1024*1024});
@@ -52,16 +53,70 @@ function blob(workspace,entries,path,optional=false){
   assert(e.mode==='100644','EXECUTABLE_INPUT');return git(workspace,['cat-file','blob',e.oid]);
 }
 export function upstreamReference(text,item){
-  const doc=YAML.parse(text),matches=[];
-  for(const job of Object.values(doc.jobs??{}))for(const step of job.steps??[]){
+  const document = YAML.parseDocument(text);
+  if (document.errors.length) throw document.errors[0];
+  const matches = [];
+  const workflow = document.toJS();
+  for (const [jobName,job] of Object.entries(workflow.jobs ?? {})) for (const [index,step] of (job.steps ?? []).entries()) {
     if(step.with?.repository!==item.upstream&&step.with?.path?.startsWith('.safe-settings-code'))assert(false,'UPSTREAM_PATH_COLLISION');
     if(step.with?.repository===item.upstream){
       assert(/^actions\/checkout@[a-f0-9]{40}$/.test(step.uses??''),'UPSTREAM_CHECKOUT');
       assert(step.with.path==='.safe-settings-code','UPSTREAM_PATH');
-      assert(/^[a-f0-9]{40}$/.test(step.with.ref??''),'UPSTREAM_SHA');matches.push(step.with.ref);
+      assert(/^[a-f0-9]{40}$/.test(step.with.ref??''),'UPSTREAM_SHA');
+      const ref = document.getIn(['jobs',jobName,'steps',index,'with','ref'],true);
+      matches.push({sha:step.with.ref, tag:ref?.comment?.trim(), workflow,job,checkout:step});
     }
   }
   assert(matches.length===1,'UPSTREAM_REFERENCE');return matches[0];
+}
+// Resolve the actual tag ref. A same-named branch or a release's target branch is not the tag.
+export async function verifyUpstreamRelease(source, item, preparation, get) {
+  const {tag,sha,workflow,job,checkout} = source;
+  assert(typeof tag === 'string' && /^v?\d+\.\d+\.\d+$/.test(tag) && semver.valid(tag), 'LOCK_EXCEPTION_RELEASE_TAG');
+  const npmSteps = Object.values(workflow.jobs).flatMap(job => (job.steps ?? []).filter(callsNpm));
+  const [install,sync] = npmSteps;
+  const index = job.steps.indexOf(install);
+  const step = job.steps[index-1];
+  const defaults = {...workflow.defaults?.run,...job.defaults?.run};
+  const effectiveDirectory = step => step['working-directory'] ?? defaults['working-directory'];
+  assert(checkout.if === undefined && !checkout['continue-on-error'] && !checkout.env
+    && !job.steps.slice(job.steps.indexOf(checkout)+1,index).some(step => step.uses?.startsWith('actions/checkout@'))
+    && Object.keys(checkout.with).every(key => ['repository','ref','path','persist-credentials','fetch-depth'].includes(key)),
+    'LOCK_EXCEPTION_CHECKOUT');
+  assert(npmSteps.length === 2 && index > job.steps.indexOf(checkout) && job.steps.indexOf(sync) > index
+    && install.run.trim() === 'npm ci --ignore-scripts --no-audit --no-fund' && sync.run.trim() === 'npm run full-sync'
+    && [install,sync].every(step => effectiveDirectory(step) === preparation.directory
+      && step.if === undefined && !step['continue-on-error'])
+    && ['bash','sh'].includes(install.shell ?? defaults.shell ?? 'bash')
+    && !Object.keys(install.env ?? {}).length,
+    'LOCK_EXCEPTION_INSTALL');
+  assert(step && step.shell === 'bash' && effectiveDirectory(step) === preparation.directory
+    && step.if === undefined && !step['continue-on-error'] && !Object.keys(step.env ?? {}).length
+    && typeof step.run === 'string' && hash(step.run.trimEnd()) === preparation.sha256, 'LOCK_EXCEPTION_RUNTIME_STEP');
+  // The exception applies on push and to both PR snapshots, even when the tool lock is unchanged.
+  syncMiseDocument(workflow,item);
+  const inherited = {...workflow.env,...job.env};
+  assert(Object.keys(inherited).every(key => ['MISE_SAFE','MISE_LOCKED','MISE_NODE_COMPILE',
+    'MISE_ENABLE_TOOLS','MISE_DISABLE_TOOLS'].includes(key)), 'LOCK_EXCEPTION_INSTALL_ENV');
+  const root = '/repos/' + item.upstream;
+  const release = await get(root + '/releases/tags/' + tag);
+  assert(release.tag_name === tag && release.draft === false && release.prerelease === false, 'LOCK_EXCEPTION_RELEASE');
+  const ref = await get(root + '/git/ref/tags/' + tag);
+  assert(ref.ref === 'refs/tags/' + tag, 'LOCK_EXCEPTION_RELEASE_TAG');
+  let object = ref.object;
+  for (let depth = 0; object?.type === 'tag' && depth < 8; depth++) {
+    assert(/^[a-f0-9]{40}$/.test(object.sha), 'LOCK_EXCEPTION_TAG_OBJECT');
+    const annotated = await get(root + '/git/tags/' + object.sha);
+    assert(annotated.sha === object.sha, 'LOCK_EXCEPTION_TAG_OBJECT');
+    object = annotated.object;
+  }
+  assert(object?.type === 'commit' && object.sha === sha, 'LOCK_EXCEPTION_RELEASE_COMMIT');
+  const tree = await get(root + '/git/trees/' + sha);
+  assert(tree.truncated === false && Array.isArray(tree.tree)
+    && ['package.json','package-lock.json'].every(name => tree.tree.some(entry =>
+      entry.path === name && entry.type === 'blob' && entry.mode === '100644'))
+    && !tree.tree.some(entry => ['.npmrc','npm-shrinkwrap.json'].includes(entry.path)), 'LOCK_EXCEPTION_NPM_INPUTS');
+  return {tag,sha};
 }
 async function upstreamFiles(item,sha,directory,token){
   const repo=await github(`/repos/${item.upstream}`,token);assert(repo.private===false,'UPSTREAM_PRIVATE');
@@ -218,9 +273,11 @@ export async function main(env=process.env,resolveController=validationControlle
         assert(!entries.some(e=>['safe-settings/upstream-lock-exception.json','safe-settings/upstream-package-lock.patch'].includes(e.path)),'LOCK_EXCEPTION_WITHOUT_RUNTIME');
         await writeFile(join(output,'osv.json'),JSON.stringify({results:[]}));
       }else if(workflow){
-        const ref=upstreamReference(workflow.toString(),item);
+        const source=upstreamReference(workflow.toString(),item);
+        const ref=source.sha;
         snapshot.upstream=await upstreamFiles(item,ref,input,env.GH_TOKEN);
         snapshot.upstream.lockException=await effectiveLock({item,sourceSha:ref,directory:input,
+          verifyRelease:preparation=>verifyUpstreamRelease(source,item,preparation,path=>github(path,env.GH_TOKEN)),
           manifest:blob(workspace,entries,'safe-settings/upstream-lock-exception.json',true),
           patch:blob(workspace,entries,'safe-settings/upstream-package-lock.patch',true)});
         snapshot.upstream.effectiveLockSha256=hash(await readFile(join(input,'package-lock.json')));
