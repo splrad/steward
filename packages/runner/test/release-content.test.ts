@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -55,7 +56,7 @@ it('retains reviewed document additions, removals and material edits beyond the 
         textZh:'**操作手册**。操作人员需先关闭设备。',qualification:'SOURCE_CONFIRMED'}]})};
     }});
     expect(JSON.stringify(notes)).toContain('操作人员需先关闭设备。');
-  } finally { await rm(workspace, { recursive: true, force: true }); }
+  } finally { await rm(workspace, temporaryDirectoryCleanup); }
 }, 30_000);
 
 it('requires Chinese closed output, known references and evidence for test claims without exhaustive source coverage', () => {

@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtemp,mkdir,writeFile,rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -7,7 +8,7 @@ import { nativeRunFact } from '../src/native-release-evidence.js';
 import * as downloads from '../src/native-artifact-download.js';
 import { evidenceFixture,S,C,D,START,END,NOW } from './native-evidence-fixture.js';
 const roots:string[]=[];
-afterEach(async()=>{vi.restoreAllMocks();for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{vi.restoreAllMocks();for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 it.each(['valid','formatted','retained','expired','wrong-run','duplicate','future-payload','self-artifact','changed-digest','failed-probe'])('recovers probe by exact Run artifact inventory without trusting upload output: %s',async kind=>{
   const f=evidenceFixture(),unit=f.context.cycle.units[0]!;
   Object.assign(unit,{releaseId:20,manifestDigest:'d'.repeat(64),notesDigest:'e'.repeat(64),assets:[{id:'app',path:'app.zip',size:1,sha256:'f'.repeat(64)}]});

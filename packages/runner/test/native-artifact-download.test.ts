@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -7,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, expect, it } from 'vitest';
 import { permitOfflineScript, registerOfflineFixtureRoot } from './offline-fixtures.js';
 const roots: string[] = [];
-afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { for (const root of roots.splice(0)) await rm(root, temporaryDirectoryCleanup); });
 const run = promisify(execFile);
 it.each(['valid', 'digest', 'traversal', 'duplicate', 'link', 'extra', 'workflow-flat', 'workflow-nested'])('verifies actual ZIP bytes before extracting: %s', async kind => {
   const root = await mkdtemp(join(tmpdir(), 'artifact-zip-')); roots.push(root); registerOfflineFixtureRoot(root);

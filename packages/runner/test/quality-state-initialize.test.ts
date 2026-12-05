@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {it,expect,vi} from 'vitest';
 import {registerOfflineFixtureRoot} from './offline-fixtures.js';
 import {execFile} from 'node:child_process';
@@ -36,7 +37,7 @@ for(const mode of ['success','lost-push-response','concurrent-root'])it(`real Gi
     if(mode==='concurrent-root'){await expect(action()).rejects.toThrow('WRITE_UNCONFIRMED');expect(await readHead()).toBe(other);}
     else {const head=await action();expect(await readHead()).toBe(head);expect(await git(remote,'ls-tree','-r',head)).toBe('');expect(await git(remote,'show','-s','--format=%P',head)).toBe('');expect(pushes).toBe(1);}
     expect(await git(remote,'rev-parse','refs/heads/main')).toBe(main);
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },120000);
 for(const mode of ['existing','inaccessible','unlisted-rules','false-404'])it(`native guard stops before Git or writes: ${mode}`,async()=>{
   let executions=0,writes=0;
@@ -90,5 +91,5 @@ it('returns the verified root for read-only reconciliation when main moves betwe
     const {readReleaseRecords}=await import('../../../scripts/release-record.mjs');
     const snapshot=await readReleaseRecords({directory:remote,targetRef:'steward/governance-state',repositoryId:1296724484});
     expect(snapshot.head).toBe(result.stateSha);expect(snapshot.currentPaths).toEqual([]);expect(snapshot.domainRecords).toEqual([]);
-  }finally{vi.doUnmock('../../../scripts/repository-bootstrap.mjs');vi.doUnmock('../../../scripts/quality-language-summary.mjs');vi.resetModules();await rm(root,{recursive:true,force:true});}
+  }finally{vi.doUnmock('../../../scripts/repository-bootstrap.mjs');vi.doUnmock('../../../scripts/quality-language-summary.mjs');vi.resetModules();await rm(root, temporaryDirectoryCleanup);}
 },120000);

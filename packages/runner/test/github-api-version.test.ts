@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { pathToFileURL } from 'node:url';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -24,7 +25,7 @@ it('uses the version from the checked-out controller without rebuilding the ship
       expect(header).toBe(version);
     }
   } finally {
-    await rm(root, {recursive: true, force: true});
+    await rm(root, temporaryDirectoryCleanup);
   }
 });
 

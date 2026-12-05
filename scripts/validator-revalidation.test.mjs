@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './test/temporary-directory.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {generateKeyPairSync} from 'node:crypto';
@@ -446,7 +447,7 @@ test('does not transfer an App reopen to a different PR source at the same SHA',
 
 test('validator compares the exact local execution graph in both trees and accepts a newer protected data source',async t=>{
   const directory=await mkdtemp(join(tmpdir(),'steward-validator-'));
-  t.after(()=>rm(directory,{recursive:true,force:true}));
+  t.after(()=>rm(directory, temporaryDirectoryCleanup));
   const git=(...args)=>execFileSync('git',['-c','core.hooksPath=','-c','core.autocrlf=false',...args],{cwd:directory,windowsHide:true,encoding:'utf8'}).trim();
   const file=async(path,bytes)=>{const target=join(directory,path);await mkdir(dirname(target),{recursive:true});await writeFile(target,bytes);};
   const commit=()=>{git('add','-A');git('commit','-qm','fixture');return git('rev-parse','HEAD');};

@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {afterEach,expect,it,vi} from 'vitest';
 import {releaseProtectionFixture} from './fixtures/release-protection.js';
 import {execFile} from 'node:child_process';
@@ -15,7 +16,7 @@ const {initializeReleaseAdoption,withReleaseAdoption,recoverReleaseCaches,releas
 const {readReleaseRecords}=await import(pathToFileURL(resolve('scripts/release-record.mjs')).href);
 vi.setConfig({testTimeout:60_000});
 const roots:string[]=[];
-afterEach(async()=>{for(const path of roots.splice(0))await rm(path,{recursive:true,force:true});});
+afterEach(async()=>{for(const path of roots.splice(0))await rm(path, temporaryDirectoryCleanup);});
 it.each([1,2,3])('keeps the original template only for default historical delivery schema %s',schemaVersion=>{
   const template='.github/release-template.md.mustache';
   expect(releaseAdoptionPlan({schemaVersion,units:[]}).files.includes(template)).toBe(schemaVersion!==3);

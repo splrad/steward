@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {test} from 'node:test';
 import YAML from 'yaml';
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ import {currentPagesSource} from '../pages-runtime.mjs';
 const S='a'.repeat(40),R='b'.repeat(40),P='c'.repeat(40),hash=b=>createHash('sha256').update(b).digest('hex');
 const gitBlob=bytes=>createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 async function fixture(t,deliverySchemaVersion=1) {
-  const root=await mkdtemp(join(tmpdir(),'pages-source-test-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const root=await mkdtemp(join(tmpdir(),'pages-source-test-'));t.after(()=>rm(root, temporaryDirectoryCleanup));
   const state={head:R,corrupt:false,ref:S,changed:false,workflowAtSource:true};
   const repo={id:10,full_name:'fixture/product',default_branch:'trunk',archived:false,disabled:false,has_pages:true,private:false};
   const delivery=Buffer.from(JSON.stringify({schemaVersion:deliverySchemaVersion,repositoryAuthors:[{id:7,evidence:'fixture author'}],units:[{id:'app',path:'.',notesPath:'.release-notes/app.md',

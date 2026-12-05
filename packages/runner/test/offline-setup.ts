@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterAll, beforeEach, vi } from 'vitest';
 import { mkdtempSync, rmSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,7 +27,7 @@ for (const name of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'GH_CONFIG_DIR', '
   'AWS_CONFIG_FILE', 'AZURE_CONFIG_DIR', 'CLOUDSDK_CONFIG', 'COPILOT_HOME']) {
   process.env[name] = isolatedHome;
 }
-afterAll(() => rmSync(isolatedHome, { recursive: true, force: true }));
+afterAll(() => rmSync(isolatedHome, temporaryDirectoryCleanup));
 resetOfflineFixtures();
 afterAll(resetOfflineFixtures);
 

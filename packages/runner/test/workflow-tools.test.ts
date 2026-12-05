@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { mkdtemp, mkdir, writeFile, readFile, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -38,7 +39,7 @@ vi.mock('node:child_process', async importOriginal => {
 const roots: string[] = [];
 afterEach(async () => {
   state.missing = false; state.extraEntry = 'none'; state.diagnostic = null; state.calls.length = 0; vi.unstubAllEnvs();
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) await rm(root, temporaryDirectoryCleanup);
 });
 const clean = `name: Test\non: pull_request\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo safe\n`;
 it.each([

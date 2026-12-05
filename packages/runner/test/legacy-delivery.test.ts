@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach,expect,it,vi } from 'vitest';
 import { readFile,writeFile,mkdtemp,rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -9,7 +10,7 @@ import { normalizeLegacyDelivery,normalizedDeliveryFile,verifyNormalizedDelivery
 import { sealReleaseArtifacts,type ReleaseManifest } from '../src/release-artifacts.js';
 import { channelTargetsDigest, readDirectChannelTargets, verifyDirectChannelRead } from '../src/release-run.js';
 import { decodeStateFile } from '../../core/src/release-observation.js';
-const roots:string[]=[];afterEach(async()=>{vi.restoreAllMocks();for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+const roots:string[]=[];afterEach(async()=>{vi.restoreAllMocks();for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 const blob=(text:string)=>createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
 async function fixture() {
   const f=productPipelineFixture(),cycle=f.context.cycle,unit=cycle.units[0]!;f.context.repository='splrad/product';f.environment.GITHUB_REPOSITORY='splrad/product';

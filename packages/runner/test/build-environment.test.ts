@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -28,7 +29,7 @@ it('passes only the selected credential to an actual child process with an isola
     expect(Object.values(received).some(value => String(value).includes('sentinel'))).toBe(false);
     expect(Object.keys(received).filter(key => /TOKEN|SECRET|PRIVATE_KEY/.test(key))).toEqual(['GH_TOKEN']);
     expect(parent.GH_TOKEN).toBe('sentinel-other-repository');
-  } finally { await rm(home, { recursive: true, force: true }); }
+  } finally { await rm(home, temporaryDirectoryCleanup); }
 });
 
 it.each([undefined, '', ' ', 'token\nother', 'token\0other'])('rejects absent or malformed explicit credentials', token => {

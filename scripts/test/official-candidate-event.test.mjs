@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {cachedClassification,readModelResult} from '../subscription-model.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,7 +32,7 @@ const product = { id: 17, name: 'splrad/fixture', defaultBranch: 'main' }, autho
 
 test('the candidate log retains the isolated SDK failure and excludes untrusted provider fields', async t => {
   const root = await mkdtemp(join(tmpdir(), 'candidate-sdk-log-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, temporaryDirectoryCleanup));
   const dir = join(root, 'tools', 'quality-language');
   await mkdir(dir, { recursive: true });
   const script = join(dir, 'release-notes.mjs');
@@ -73,7 +74,7 @@ const person = { id: 42, login: 'contributor', profileUrl: 'https://github.com/c
 
 test('candidate diff reads the complete immutable range beyond GitHub file pagination', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'steward-candidate-diff-test-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, temporaryDirectoryCleanup));
   const git = (args, input) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
     { cwd: directory, env: isolatedBuildEnvironment(process.env, directory), encoding: 'utf8', input });
   git(['init', '--quiet']);
@@ -99,7 +100,7 @@ test('candidate diff reads the complete immutable range beyond GitHub file pagin
 
 test('Internal labels filter every writing source and preserve mixed PRs and direct commits', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'steward-release-labels-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, temporaryDirectoryCleanup));
   const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
     { cwd: directory, encoding: 'utf8', env: isolatedBuildEnvironment(process.env, directory) }).trim();
   git('init', '--quiet');
@@ -318,7 +319,7 @@ test('App classifies the current PR, preserves manual changes and preserves auto
 
 test('C2 compares the Git objects and modes for every candidate path across an ancestor range', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'steward-candidate-basis-test-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, temporaryDirectoryCleanup));
   const git = (args, input) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
     { cwd: directory, env: isolatedBuildEnvironment(process.env, directory), encoding: 'utf8', input }).trim();
   git(['init', '--quiet']);
@@ -804,7 +805,7 @@ test('the verified product selects central writing rules only for a new AI draft
 
 test('missing product rules are optional and malformed or unreadable rules stop the draft', async t => {
   const root = await mkdtemp(join(tmpdir(), 'candidate-maintainer-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, temporaryDirectoryCleanup));
   const directory = join(root, 'config/release/product-maintainers/splrad');
   const file = join(directory, 'fixture.md');
   const read = () => readProductMaintainer('splrad/fixture', pathToFileURL(root + '/'));

@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -126,7 +127,7 @@ test('registered native entry separates Pages writes from administrator policy r
         actions_variables:'read',deployments:'read',attestations:'read',organization_administration:'write'});
     const record=JSON.parse(await git('--git-dir='+remote,'show',branch+':maintenance/pages/12.json'));
     assert.equal(record.runId,12);assert.equal(record.requests[0].responseStatus,201);
-  }finally {child.execFile=originalExec;t.mock.restoreAll();syncBuiltinESMExports();await fs.rm(root,{recursive:true,force:true});}
+  }finally {child.execFile=originalExec;t.mock.restoreAll();syncBuiltinESMExports();await fs.rm(root, temporaryDirectoryCleanup);}
 });
 
 test('a Windows TEMP ancestor junction is rejected before a Pages workspace is allocated',{skip:process.platform!=='win32'},async()=>{
@@ -141,6 +142,6 @@ test('a Windows TEMP ancestor junction is rejected before a Pages workspace is a
     assert.deepEqual(await fs.readdir(join(physical,'nested')),[]);
   }finally {
     if(previous===undefined)delete process.env.TEMP;else process.env.TEMP=previous;
-    await fs.rm(root,{recursive:true,force:true});
+    await fs.rm(root, temporaryDirectoryCleanup);
   }
 });

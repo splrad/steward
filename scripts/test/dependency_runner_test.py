@@ -2,11 +2,14 @@ import hashlib
 import importlib.util
 import io
 import os
-import tempfile
+import sys
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "tools" / "template"))
+from fixture_tempdir import FixtureTemporaryDirectory
 
 SCRIPT = Path(__file__).resolve().parents[1] / "dependency-runner.py"
 spec = importlib.util.spec_from_file_location("dependency_runner", SCRIPT)
@@ -122,7 +125,7 @@ class DependencyRunnerTest(unittest.TestCase):
                 "head_sha": HEAD,
             },
         }
-        with tempfile.TemporaryDirectory() as tmp:
+        with FixtureTemporaryDirectory() as tmp:
             target = Path(tmp) / "result"
             with patch.object(
                 runner, "github", side_effect=[[{"artifacts": [artifact]}], archive]
@@ -141,7 +144,7 @@ class DependencyRunnerTest(unittest.TestCase):
     def test_writer_targets_one_bundle_on_the_expected_head_and_skips_an_advanced_branch(
         self,
     ):
-        with tempfile.TemporaryDirectory() as tmp:
+        with FixtureTemporaryDirectory() as tmp:
             bundle = Path(tmp) / "index.js"
             bundle.write_bytes(b"generated")
             responses = [
