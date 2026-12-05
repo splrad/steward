@@ -44,8 +44,9 @@ export function encodeInput(input) {
 // The payload never enters a public workflow input, artifact, or log.
 function privateClient(token) {
   if (!token) throw Error('WAIT_AUTH');
-  return new Octokit({auth:token,request:{headers:{'x-github-api-version':apiVersion.version}},
-    log:{debug(){},info(){},warn(){},error(){}}});
+  const github = new Octokit({auth:token,log:{debug(){},info(){},warn(){},error(){}}});
+  github.hook.before('request',options=>{options.headers['x-github-api-version']=apiVersion.version;});
+  return github;
 }
 
 export async function preflightWorker(github, pause = delay) {
@@ -161,6 +162,13 @@ export async function cachedClassification(github, {input, scope, rules, force, 
   return result;
 }
 
+export function dispatchModelWorkflow(github, {key, purpose, digest, chunks, workerSha}) {
+  return github.request('POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches', {
+    ...repository, workflow_id:'model.yml', ref:'main',
+    inputs:{key, purpose, digest, chunks:JSON.stringify(chunks), worker_sha:workerSha, github_api_version:apiVersion.version}
+  });
+}
+
 export function subscriptionClient(token) {
   const github=privateClient(token);
   const preflight=()=>preflightWorker(github);
@@ -189,9 +197,7 @@ export function subscriptionClient(token) {
       dispatched = true;
       let receiptId;
       try {
-        const {data} = await github.request('POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches',{
-          ...repository,workflow_id:'model.yml',ref:'main',headers:{'x-github-api-version':apiVersion.version},
-          inputs:{key,purpose,digest,chunks:JSON.stringify(chunks),worker_sha:workerSha}});
+        const {data} = await dispatchModelWorkflow(github, {key,purpose,digest,chunks,workerSha});
         receiptId = data?.workflow_run_id;
       } catch (error) {
         if (error.status >= 400 && error.status < 500 && error.status !== 408) throw error;

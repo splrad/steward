@@ -35,6 +35,8 @@ if ($LASTEXITCODE -ne 0) { throw '验证失败' }
 
 `verify:dist` 重建并逐字节比较 `packages/runner/dist/index.js`，结果须对应当前目标提交。产物一致性、行为、权限和配置分别验证。
 
+Renovate 在 `config/github-api.json` 更新 GitHub REST API 日期。runner 从所用控制器提交读取该文件，Worker 在构建时读取，模型作业使用控制器派发时传入的日期。仅变更日期时无需重建已提交的 runner 文件。升级前仍须核对 GitHub 公告中的响应字段变化，并通过 runner、Worker 和模型派发契约测试。
+
 ## GitHub Actions 锁文件
 
 修改本仓 `.github/workflows/` 的 Action 依赖后，使用 `config/actions-lock-version.txt` 指定的官方 `github/gh-actions-lock` 版本，在仓库根目录运行：
