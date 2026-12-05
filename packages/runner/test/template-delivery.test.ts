@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { it,expect } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { mkdtemp,readFile,writeFile,rm } from 'node:fs/promises';
@@ -27,7 +28,7 @@ it('fixed delivery child receives scoped tokens, no App/Copilot secrets, no depe
     };
     expect(await deliverRepositoryTemplate({repositoryId:12},{writeToken:'write-fixture',readToken:'read-fixture',centralReadToken:'central-fixture'},
       {root,resolveTool:async(name:string)=>'locked-'+name,spawnChild})).toEqual({status:'DELIVERED',head:'a'.repeat(40),pullRequest:2});
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });
 it('refuses shared write/read credentials before resolving tools or starting delivery',async()=>{
   const {deliverRepositoryTemplate}=await import(pathToFileURL(resolve('scripts/template-delivery.mjs')).href);
@@ -51,5 +52,5 @@ it.each([
     };
     await expect(deliverRepositoryTemplate({}, {writeToken:'write',readToken:'read',centralReadToken:'central'},
       {root,resolveTool:async(name:string)=>name,spawnChild})).rejects.toThrow(reason);
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });

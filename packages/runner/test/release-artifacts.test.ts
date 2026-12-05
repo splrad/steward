@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { mkdtemp, writeFile, rm, readFile, lstat, link } from 'node:fs/promises';
 import { join, basename, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -6,7 +7,7 @@ import { expect, it, afterEach } from 'vitest';
 import { inspectReleaseArtifacts, sealReleaseArtifacts, verifySealedArtifacts, validateReleaseManifest, type ReleaseIdentity } from '../src/release-artifacts.js';
 import type { ReleaseUnit } from '../../core/src/release-descriptor.js';
 const roots: string[] = [];
-afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { for (const root of roots.splice(0)) await rm(root, temporaryDirectoryCleanup); });
 const unit: ReleaseUnit = { id: 'product', displayName: 'Product', path: '.', releasePleasePath: '.', ecosystem: 'native', versionFile: 'VERSION', changelogPath: 'CHANGELOG.md', notesPath: '.release-notes/product.md',
   builds: [{ id: 'native', os: 'windows', arch: 'x64', entrypoint: 'build.ps1', args: [], expectedArtifacts: ['app'] }],
   artifacts: [{ id: 'app', file: 'app-${version}.exe', kind: 'executable', mediaType: 'application/octet-stream', platform: 'windows', architecture: 'x64', build: 'native', required: true }], channels: [] };

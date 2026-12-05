@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import apiVersion from '../../../config/github-api.json' with {type:'json'};
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -14,7 +15,7 @@ const roots: string[] = [];
 const archive=Buffer.from('fixture archive'),digest='sha256:'+createHash('sha256').update(archive).digest('hex');
 afterEach(async () => {
   extract.mockReset();vi.unstubAllEnvs();vi.unstubAllGlobals();
-  for (const root of roots.splice(0)) await rm(root,{recursive:true,force:true});
+  for (const root of roots.splice(0)) await rm(root, temporaryDirectoryCleanup);
 });
 async function input() {
   const root=await mkdtemp(join(tmpdir(),'artifact-environment-'));roots.push(root);

@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {afterEach,expect,it,vi} from 'vitest';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -14,7 +15,7 @@ import {permitOfflineScript,registerOfflineFixtureRoot} from './offline-fixtures
 import {releaseProtectionFixture} from './fixtures/release-protection.js';
 const {observeReleaseChannels,publishNativeCycle,readReleaseRecords}=await import(pathToFileURL(resolve('scripts/release-record.mjs')).href);
 const roots:string[]=[];
-afterEach(async()=>{vi.restoreAllMocks();vi.unstubAllGlobals();vi.unstubAllEnvs();for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{vi.restoreAllMocks();vi.unstubAllGlobals();vi.unstubAllEnvs();for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 it.each(['failure','in_progress','second-failure','formal-asset-404','wrong-delivery-format','wrong-delivery-version',
   'excluded-delivery-file','excluded-extensionless-file','freeze-original-attempt','freeze-attempt-incomplete',
   'freeze-recover-original','freeze-unproven-original','external-only-waits'] as const)('handles %s in the bounded native publication entry',async kind=>{

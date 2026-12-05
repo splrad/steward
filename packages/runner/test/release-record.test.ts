@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -16,7 +17,7 @@ const cycle={id:cycleId,prNumber:12,sourceSha:S,controllerSha:C,deliveryConfigSh
 const roots:string[]=[];
 // Hosted Windows may serialize native Git process startup under the full suite.
 const nativeGitTestTimeout = 30_000;
-afterEach(async()=>{for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 async function fixture(){
   const root=await mkdtemp(join(tmpdir(),'release-record-'));roots.push(root);registerOfflineFixtureRoot(root);
   const home=join(root,'profile');await mkdir(home);const env=isolatedBuildEnvironment(process.env,home);

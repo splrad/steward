@@ -3,14 +3,17 @@ import copy
 import hashlib
 import io
 import os
+import sys
 from contextlib import chdir
 import runpy
 import subprocess
-import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "tools" / "template"))
+from fixture_tempdir import FixtureTemporaryDirectory
 
 candidate = runpy.run_path(str(Path(__file__).resolve().parents[1] / "steward-ci-candidate.py"))
 
@@ -98,7 +101,7 @@ class LockContractTest(unittest.TestCase):
         data = b"release archive"
         asset = {"url": "https://github.com/oras-project/oras/releases/download/v1/oras.zip",
                  "checksum": "sha256:" + hashlib.sha256(data).hexdigest(), "provenance": "github-attestations"}
-        with tempfile.TemporaryDirectory() as tmp:
+        with FixtureTemporaryDirectory() as tmp:
             archive = Path(tmp, "archive")
             with patch("urllib.request.urlopen", side_effect=lambda *a, **kw: io.BytesIO(data)), patch("subprocess.run") as gh:
                 verify = candidate["verify_archive"]
@@ -179,7 +182,7 @@ class LockContractTest(unittest.TestCase):
             self.assertEqual(rules.classify("base", "head"), "full")
 
     def test_changed_paths_and_push_parent(self):
-        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+        with FixtureTemporaryDirectory() as directory, chdir(directory):
             repo = Path("target")
             subprocess.run(["git", "init", "-q", repo], check=True)
             def commit(path, content):
@@ -243,7 +246,7 @@ class LockContractTest(unittest.TestCase):
                 self.assertEqual(classify(created, revised), "full")
 
     def test_base_absent_from_fork(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with FixtureTemporaryDirectory() as directory:
             refs = []
             for name in ("policy", "target"):
                 repo = Path(directory, name)
@@ -275,7 +278,7 @@ class LockContractTest(unittest.TestCase):
                 verify(before, after)
 
     def test_full_push_with_missing_baseline_preserves_full_suite(self):
-        with tempfile.TemporaryDirectory() as directory, chdir(directory), patch.dict(
+        with FixtureTemporaryDirectory() as directory, chdir(directory), patch.dict(
             os.environ, {"GITHUB_EVENT_NAME": "push"}
         ):
             subprocess.run(["git", "init", "-q", "target"], check=True)

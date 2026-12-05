@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {expect,it,vi} from 'vitest';
 import {readFile,writeFile,mkdtemp,mkdir,rename,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -34,7 +35,7 @@ it('private governance rejects product trees before publishing any build outputs
       await expect(readFile(output)).rejects.toMatchObject({code:'ENOENT'});
       git('rm',file);git('commit','--signoff','--no-gpg-sign','-m','remove product input');
     }
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },30000);
 it('reads real complete Git base/head and detects stale base, wrong checkout and missing source',async()=>{
   const {validationInput}=await script('validation-input'),root=await mkdtemp(join(tmpdir(),'validation-git-'));registerOfflineFixtureRoot(root);
@@ -52,7 +53,7 @@ it('reads real complete Git base/head and detects stale base, wrong checkout and
     await expect(validationInput(root,env)).rejects.toThrow(`VALIDATION_BASE_MOVED eventBase=${base} observedBase=${head}`);
     git('update-ref','refs/remotes/origin/main',base);git('checkout',base);await expect(validationInput(root,env)).rejects.toThrow('CHECKOUT');
     git('checkout',head);const payload=JSON.parse(await readFile(event,'utf8'));payload.pull_request.base.sha=S;await writeFile(event,JSON.stringify(payload));await expect(validationInput(root,env)).rejects.toThrow();
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },30000);
 it('keeps CI registered while scoping modified prose on both PR and single-parent promotion inputs',async()=>{
   const {validationInput}=await script('validation-input');
@@ -102,7 +103,7 @@ it('keeps CI registered while scoping modified prose on both PR and single-paren
     await check(common,code,true);
     await write('docs/new.md','new file\n');const added=commit();
     await check(code,added,true);
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },45000);
 it.each([false,true])('scopes a fork without querying a repository projection (private=%s)',async privateRepository=>{
   const {main}=await script('validation-input'),root=await mkdtemp(join(tmpdir(),'validation-fork-'));
@@ -141,7 +142,7 @@ it.each([false,true])('scopes a fork without querying a repository projection (p
       const {main:runFileJob}=await script(name);
       await expect(runFileJob(fileJobEnv,()=>S)).resolves.toBeUndefined();
     }
-  }finally{vi.unstubAllGlobals();await rm(root,{recursive:true,force:true});}
+  }finally{vi.unstubAllGlobals();await rm(root, temporaryDirectoryCleanup);}
 },30000);
 it('private dependency entry binds candidate Git input using only its existing GH_TOKEN',async()=>{
   const {main}=await script('validation-private-dependencies'),root=await mkdtemp(join(tmpdir(),'validation-private-files-'));
@@ -173,7 +174,7 @@ it('private dependency entry binds candidate Git input using only its existing G
       WORKFLOW_SHA:S,VALIDATION_WORKSPACE:root,PRIVATE_DEPENDENCY_EVIDENCE:evidence},()=>S)).rejects.toThrow('fixture stops at first supplier read');
     expect(supplier).toHaveBeenCalledOnce();
     expect(JSON.parse(await readFile(join(evidence,'summary.json'),'utf8')).identity).toMatchObject({repositoryId:repository.id,base,head});
-  }finally{vi.unstubAllGlobals();await rm(root,{recursive:true,force:true});}
+  }finally{vi.unstubAllGlobals();await rm(root, temporaryDirectoryCleanup);}
 },30000);
 it('the private registration PR check rejects an unsupported edit and accepts its correction on the same pull',async()=>{
   const {main}=await script('validation-input'),root=await mkdtemp(join(tmpdir(),'registry-validation-'));
@@ -353,7 +354,7 @@ it('the private registration PR check rejects an unsupported edit and accepts it
     await expect(main(push)).resolves.toMatchObject({dependencyMode:'private-administrator'});
     projectionState='active';
     await expect(main(push)).rejects.toThrow('VALIDATION_REGISTRATION_PREVIEW_SELECTION');
-  }finally{vi.unstubAllGlobals();await rm(root,{recursive:true,force:true});}
+  }finally{vi.unstubAllGlobals();await rm(root, temporaryDirectoryCleanup);}
 },30000);
 it('summary rejects failed, cancelled, missing and unexpectedly skipped required jobs',async()=>{
   const {validationSummary}=await script('validation-summary');
@@ -369,7 +370,7 @@ it('selects changed docs and current references to deleted/moved image targets w
   const {documentInputs}=await script('validation-docs'),root=await mkdtemp(join(tmpdir(),'doc-inputs-'));
   try{await mkdir(join(root,'docs'));await writeFile(join(root,'docs/new.md'),'# new\n');await writeFile(join(root,'docs/ref.md'),'![image](../old.png)\n');await writeFile(join(root,'docs/unrelated.md'),'# other\n');
     expect(await documentInputs(root,['docs/new.md','docs/ref.md','docs/unrelated.md'],['old.png','docs/new.md'])).toEqual(['docs/new.md','docs/ref.md']);
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });
 it.each(['success','network-failure','check-failure','load-failure','already-owned'])('network execution requires native nft check/load and always cleans its own table: %s',async mode=>{
   const {guardedNetworkCheck}=await script('validation-docs'),calls:string[]=[],run=vi.fn(async()=>{if(mode==='network-failure')throw Error('NETWORK');return 'ok';});
@@ -551,7 +552,7 @@ it('accepts a valid release pause list only as an ordinary administrator Git fil
     git('checkout','--detach',paused);
     git('update-index','--add','--cacheinfo','100755,'+git('rev-parse','HEAD:'+path)+','+path);commit();
     await expect(evaluate(paused)).rejects.toThrow('VALIDATION_RELEASE_PAUSES_FILE');
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },30000);
 it('accepts fork fallback only with the reviewed native run name and workflow source',async()=>{
   const {boundForkRun,forkRunName,matchesRun,workflowSource}=await script('product-ci-evidence');

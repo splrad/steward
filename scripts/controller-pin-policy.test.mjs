@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './test/temporary-directory.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -12,7 +13,7 @@ const workflows = ['channel-preflight', 'pages', 'steward-release-channels', 'st
 const publishPath = '.github/workflows/steward-release-publish.yml';
 function repository(t) {
   const dir = mkdtempSync(join(tmpdir(), 'controller-pin-policy-'));
-  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  t.after(() => rmSync(dir, temporaryDirectoryCleanup));
   git(dir, ['init', '-q']);
   const commit = message => {
     git(dir, ['add', '--all']);

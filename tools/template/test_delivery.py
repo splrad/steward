@@ -4,13 +4,14 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 import unittest
 import yaml
 from pathlib import Path
+
 from unittest.mock import patch
 from urllib.parse import unquote, urlparse, parse_qs
 
+from fixture_tempdir import FixtureTemporaryDirectory
 import copier_bridge as bridge
 from delivery import deliver, NativeFailure, GitHubCLI, BRANCH, CENTRAL_ID
 from test_actions_lock import fixture_tool
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class DeliveryTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='template-delivery-fixture-')
+        self.temp = FixtureTemporaryDirectory(prefix='template-delivery-fixture-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.central = self.root/'central'; self.central.mkdir()
@@ -70,7 +71,7 @@ class DeliveryTests(unittest.TestCase):
         kwargs.setdefault('lock_runner', fixture_tool)
         return deliver(self.request,self.api,self.api,**kwargs)
     def edit(self,branch,path,content,*,newline=None):
-        with tempfile.TemporaryDirectory(prefix='edit-',dir=self.root) as temp:
+        with FixtureTemporaryDirectory(prefix='edit-',dir=self.root) as temp:
             checkout=Path(temp)/'clone';self.git(self.root,'clone',str(self.remote),str(checkout));self.configure(checkout)
             self.git(checkout,'checkout','-B','edit','origin/'+branch)
             file=checkout/path;file.parent.mkdir(parents=True,exist_ok=True);file.write_text(content,encoding='utf-8',newline=newline)
@@ -412,7 +413,7 @@ class FixtureAPI:
             return copy.deepcopy(self.prs)
         if method=='POST' and route.endswith('/git/trees'):
             if not body['tree']:raise NativeFailure('SYNC_GH_HTTP_422')
-            with tempfile.TemporaryDirectory(prefix='tree-',dir=t.root) as temp:
+            with FixtureTemporaryDirectory(prefix='tree-',dir=t.root) as temp:
                 env={**os.environ,'GIT_INDEX_FILE':str(Path(temp)/'index'),'GIT_WORK_TREE':str(temp)}
                 def git(*args,input=None):return subprocess.check_output(['git',*args],cwd=t.remote,env=env,input=input).decode().strip()
                 git('read-tree',body['base_tree'])

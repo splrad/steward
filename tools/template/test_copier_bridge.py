@@ -2,12 +2,14 @@
 import os
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
+
 from unittest.mock import patch
 
 import yaml
+
+from fixture_tempdir import FixtureTemporaryDirectory
 import copier_bridge as bridge
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +24,7 @@ def make_legacy_configuration(directory):
 
 class CopierTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='steward-copier-test-')
+        self.temp = FixtureTemporaryDirectory(prefix='steward-copier-test-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.central, self.product = self.root / 'central', self.root / 'product'
@@ -45,7 +47,6 @@ class CopierTests(unittest.TestCase):
 
     def tearDown(self):
         self.transport.stop()
-        self.temp.cleanup()
 
     def git(self, cwd, *args):
         return subprocess.check_output(['git', '-c', 'core.hooksPath=', '-c', 'core.autocrlf=false', *args], cwd=cwd, stderr=subprocess.PIPE).decode().strip()

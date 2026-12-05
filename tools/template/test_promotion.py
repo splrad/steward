@@ -1,17 +1,19 @@
 import os
 import re
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
+
 import yaml
 from copier import run_copy, run_update
+
+from fixture_tempdir import FixtureTemporaryDirectory
 from promotion import TITLE_CALLER, TITLE_SOURCE, previous_template_tag, template_tag_plan
 
 
 class PromotionTests(unittest.TestCase):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory(prefix='promotion-git-')
+        self.temp=FixtureTemporaryDirectory(prefix='promotion-git-')
         self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name).resolve()
         self.git('init','--initial-branch=main')
@@ -117,7 +119,7 @@ class PromotionTests(unittest.TestCase):
         legacy=self.commit()
         self.git('tag','v1.2.4',legacy)
 
-        with tempfile.TemporaryDirectory(prefix='title-copier-consumers-') as directory:
+        with FixtureTemporaryDirectory(prefix='title-copier-consumers-') as directory:
             # Match the bridge's canonical paths when Windows TEMP uses an 8.3 name.
             consumers=Path(directory).resolve()
             current=consumers/'existing'

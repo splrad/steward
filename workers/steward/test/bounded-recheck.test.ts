@@ -1,5 +1,6 @@
 import {GitHubRetryError} from '../src/bounded-retry-after.js';
-import {mkdtempSync,rmSync,rmdirSync} from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {SqliteDurableStorage} from './bounded-storage.js';
@@ -59,7 +60,28 @@ describe('bounded recheck faults with actual SQLite transactions',()=>{
  it('third confirmation merge clears conservative unknown marker and wakes index',async()=>{const f=fixture({kind:'unknown'});await f.engine().register(input('winget-pr'));await f.engine().wake();for(const n of [1,5]){f.time(t0+n*m);await f.engine().wake();}f.effects.confirm=vi.fn(async()=>({kind:'index',mergedAt:t0+10*m,evidence:'third-get'}));f.time(t0+15*m);await f.engine().wake();const r=(await f.store.read())!;expect(r.status).toBe('PENDING');expect(r.notificationPending).toBe(false);expect(r.identity.stage).toBe('winget-index');expect(r.nextAt).toBe(t0+15*m);f.effects.observe=vi.fn(async()=>({kind:'pending'}));await f.engine().wake();expect(f.effects.observe).toHaveBeenCalledTimes(1);});
 
  it('late PR confirmation cannot overwrite a newer atomic index stage',async()=>{const f=fixture({kind:'unknown'});await f.engine().register(input('winget-pr'));await f.engine().wake();let resolve!:(o:Outcome)=>void;f.effects.confirm=vi.fn(()=>new Promise(r=>resolve=r));f.time(t0+m);const late=f.engine().wake();await Promise.resolve();f.effects.confirm=vi.fn(async()=>({kind:'index',mergedAt:t0+2*m,evidence:'newer-native-merge'}));f.time(t0+5*m);await f.engine().wake();const index=await f.store.read();resolve({kind:'pending'});await late;expect(await f.store.read()).toEqual(index);expect(index?.identity.stage).toBe('winget-index');});
- it('disk SQLite close/reopen retains unknown intent and alarm without dispatch replay',async()=>{const root=mkdtempSync(join(tmpdir(),'bounded-storage-')),path=join(root,'state.sqlite');let storage=new SqliteDurableStorage(path);const effects:Effects={observe:vi.fn(async()=>({kind:'unknown'})),confirm:vi.fn(async()=>({kind:'pending'}))};try{const first=new BoundedRecheck(new DurableRecheckStore(storage as any),effects,()=>t0,'e'.repeat(40));await first.register(input());await first.wake();storage.db.close();storage=new SqliteDurableStorage(path);expect(await storage.get('__alarm')).toBe(t0+m);const second=new BoundedRecheck(new DurableRecheckStore(storage as any),effects,()=>t0+m);await second.wake();expect(effects.observe).toHaveBeenCalledTimes(1);expect(effects.confirm).toHaveBeenCalledTimes(1);}finally{storage.db.close();rmSync(path);rmdirSync(root);}});
+ it('disk SQLite close/reopen retains unknown intent and alarm without dispatch replay', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bounded-storage-'));
+  const path = join(root, 'state.sqlite');
+  let storage = new SqliteDurableStorage(path);
+  const effects: Effects = {observe: vi.fn(async () => ({kind: 'unknown'})), confirm: vi.fn(async () => ({kind: 'pending'}))};
+  try {
+   const first = new BoundedRecheck(new DurableRecheckStore(storage as any), effects, () => t0, 'e'.repeat(40));
+   await first.register(input());
+   await first.wake();
+   storage.db.close();
+   storage = new SqliteDurableStorage(path);
+   expect(await storage.get('__alarm')).toBe(t0 + m);
+   const second = new BoundedRecheck(new DurableRecheckStore(storage as any), effects, () => t0 + m);
+   await second.wake();
+   expect(effects.observe).toHaveBeenCalledTimes(1);
+   expect(effects.confirm).toHaveBeenCalledTimes(1);
+  } finally {
+   storage.db.close();
+   expect(readdirSync(root)).toEqual(['state.sqlite']);
+   rmSync(root, { ...temporaryDirectoryCleanup, force: false });
+  }
+ });
 
 });
 

@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -32,7 +33,7 @@ test('requires one ordered pair of whole-line markers', () => {
 
 test('checks adoption against trusted Git tags, preserves outside bytes on sync and permits administrator edits', t => {
   const root = mkdtempSync(join(tmpdir(),'security-guidance-git-'));
-  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  t.after(()=>rmSync(root, temporaryDirectoryCleanup));
   const git = (...args)=>execFileSync('git',['-c','core.hooksPath=','-c','core.autocrlf=false',
     '-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false',...args],{cwd:root}).toString().trim();
   const commit = () => {git('add','--all');git('commit','-qm','fixture');return git('rev-parse','HEAD');};

@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
@@ -88,7 +89,7 @@ test('actual sample compiles, tests emitted application, checks types and verifi
   run(['scripts/verify.mjs','build']);run(['--test','acceptance-app.test.js']);run(['scripts/verify.mjs','types']);run(['scripts/verify.mjs','config']);run(['scripts/verify.mjs','dist']);
   await writeFile(join(directory,'dist/acceptance-app.js'),'corrupt');run(['scripts/verify.mjs','dist'],false);
   await writeFile(join(directory,'acceptance-app.js'),'/** @type {string} */ export const broken = 42;');run(['scripts/verify.mjs','types'],false);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
 test('only the trusted release reusable workflow is expanded; nested and unknown workflows fail',async()=>{

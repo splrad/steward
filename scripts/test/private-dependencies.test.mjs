@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {parseAcceptanceTarget} from '../bootstrap-acceptance.mjs';
 import {replaceScanOutput} from '../private-scan-output.mjs';
 import {assertActionInputs,reusableActions,verifyReusableLock} from '../private-reusable-actions.mjs';
@@ -55,7 +56,7 @@ test('settings sync resolves installer and npm consumer filters with Actions pre
 
 test('settings runtime stages exact tool blobs for version, lock and filter changes only',async t=>{
   const temporary = await mkdtemp(join(tmpdir(),'settings-mise-test-'));
-  t.after(()=>rm(temporary,{recursive:true,force:true}));
+  t.after(()=>rm(temporary, temporaryDirectoryCleanup));
   const base = syncFixture(), graph = Buffer.from('fixture graph\n'), graphDir = '.mise/locks/npm-npm/12.2.3';
   const files = new Map([['mise.toml','[tools]\n'],['mise.lock','lockfile_version = 3\n'],
     [graphDir+'/package.json','{}\n'],[graphDir+'/aube-lock.yaml',graph]]);
@@ -254,7 +255,7 @@ test('native source verification uses full unedited inputs and an isolated exact
   });
   assert.equal(result.stderr,'warning');for(const [path,bytes] of files)assert.deepEqual(await readFile(join(directory,path)),bytes);
   await assert.rejects(verifyReusableLock(new Map([['../escape.yml',Buffer.from('x')],[actionLockPath,Buffer.from('x')]]),directory,{},()=>assert.fail()),/REUSABLE_LOCK_INPUT_PATH/);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 test('read-only native verification cannot silently rewrite source bytes',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'reusable-lock-test-')),files=reusableFiles();
@@ -263,7 +264,7 @@ test('read-only native verification cannot silently rewrite source bytes',async(
    run(process.execPath,['-e','require("node:fs").writeFileSync(".github/workflows/actions.lock","changed")'],directory,process.env);
    return {stdout:'{"valid":true}',stderr:''};
   }),/REUSABLE_LOCK_INPUT_CHANGED/);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
 for(const stdout of ['{"valid":false}','{}','not JSON','null','[]','true','{"valid":"true"}','{"valid":1}']){
@@ -271,7 +272,7 @@ for(const stdout of ['{"valid":false}','{}','not JSON','null','[]','true','{"val
   const directory=await mkdtemp(join(tmpdir(),'reusable-lock-result-'));
   try{
    await assert.rejects(verifyReusableLock(reusableFiles(),directory,{},()=>({stdout,stderr:''})),/REUSABLE_LOCK_RESULT_/);
-  }finally{await rm(directory,{recursive:true,force:true});}
+  }finally{await rm(directory, temporaryDirectoryCleanup);}
  });
 }
 test('only configured private administrator identity selects replacement; other private products remain native',()=>{
@@ -413,7 +414,7 @@ with tarfile.open(sys.argv[1],'w:gz') as archive:
   assert.deepEqual(archiveInventory(python,archive,run,process.env),{packages:[['extra','2.0.0'],['npm','1.0.0']],moduleScopes:['package/dist/esm/package.json']});
   run(python,['-I','-c',create,archive,'invalid'],directory,process.env);
   assert.throws(()=>archiveInventory(python,archive,run,process.env),/TOOL_FAILED/);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 test('npm tool manifest and aube inventory must match the exact registry release',()=>{
  const version='12.2.3',id='npm@'+version,integrity='sha512-'+Buffer.alloc(64,1).toString('base64');
@@ -446,7 +447,7 @@ test('preflight token failure still writes a failed evidence summary',async()=>{
   await assert.rejects(main({PRIVATE_DEPENDENCY_EVIDENCE:directory}),/TOKEN_REQUIRED/);
   const report=JSON.parse(await readFile(join(directory,'summary.json'),'utf8'));
   assert.equal(report.complete,false);assert.equal(report.identity,null);assert.equal(report.error,'PRIVATE_DEPENDENCY_TOKEN_REQUIRED');
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
 test('package identity and severity cannot be consumed by equal native advisory counts',()=>{
@@ -512,7 +513,7 @@ test('fixed lock exception reconstructs bytes and rejects missing, mismatched or
    await assert.rejects(attempt({change:{extra:true}}),/SCHEMA/);
    const extra=Buffer.concat([patch,Buffer.from('diff --git a/extra b/extra\nnew file mode 100644\n--- /dev/null\n+++ b/extra\n@@ -0,0 +1 @@\n+unexpected\n')]);
    await assert.rejects(attempt({patchBytes:extra,change:{patchSha256:digest(extra)}}),/TARGET/);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
 
@@ -598,7 +599,7 @@ test('scan normalization replaces existing output and leaves only the final file
   assert.deepEqual(JSON.parse(await readFile(path,'utf8')),{results:[]});
   const {readdir}=await import('node:fs/promises');
   assert.deepEqual(await readdir(directory),['osv.json']);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
 
@@ -631,7 +632,7 @@ test('Docker output permissions and sandbox arguments cover POSIX and Windows br
  }finally{
   child.default.spawnSync=originalSpawn;fs.default.chmodSync=originalChmod;
   if(getgidDescriptor)Object.defineProperty(process,'getgid',getgidDescriptor);else delete process.getgid;
-  syncBuiltinESMExports();await rm(directory,{recursive:true,force:true});
+  syncBuiltinESMExports();await rm(directory, temporaryDirectoryCleanup);
  }
 });
 
@@ -720,7 +721,7 @@ test('model scanner requires matching declarations and installed lock entries',(
 test('model dependency job compares Git snapshots from template adoption through npm updates',async t=>{
   const workspace=await mkdtemp(join(tmpdir(),'model-scan-test-'));
   const evidence=await mkdtemp(join(tmpdir(),'model-evidence-test-'));
-  t.after(()=>Promise.all([workspace,evidence].map(path=>rm(path,{recursive:true,force:true}))));
+  t.after(()=>Promise.all([workspace,evidence].map(path=>rm(path, temporaryDirectoryCleanup))));
   const git=(...args)=>childProcess.execFileSync('git',args,{cwd:workspace,encoding:'utf8'}).trim();
   git('init','--initial-branch=main');
   git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');

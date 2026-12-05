@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {expect,it,vi} from 'vitest';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -416,7 +417,7 @@ it.each(['eligible','failed','moved','private-key','forged-preflight','transient
     }
     expect(await readFile(env.GITHUB_OUTPUT,'utf8')).toBe(`eligible=${mode==='eligible'||mode==='transient'}\n`);
     expect(JSON.parse(await readFile(join(directory,'source-preflight.json'),'utf8'))).toEqual(result);
-  }finally{await rm(directory,{recursive:true,force:true});}
+  }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 it('preserves failed HTTP status at both controller protection and validator read boundaries',async()=>{
   const {assertSourceProtection}=await import(pathToFileURL(resolve('scripts/controller-source.mjs')).href);

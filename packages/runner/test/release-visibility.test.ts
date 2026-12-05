@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { pipelineChannelDownload } from '../src/release-pipeline.js';
 import { nativeReleaseDownload, releaseReadIsAnonymous } from '../src/gh-release.js';
 import { formalReleaseReader, nativeEvidenceTransport } from '../src/native-release-evidence.js';
 const roots:string[]=[];
-afterEach(async()=>{vi.unstubAllGlobals();for(const path of roots.splice(0))await rm(path,{recursive:true,force:true});});
+afterEach(async()=>{vi.unstubAllGlobals();for(const path of roots.splice(0))await rm(path, temporaryDirectoryCleanup);});
 it.each([false,true])('central formal object reader chooses native visibility without credential fallback; private=%s',async isPrivate=>{
   const calls:(string|null)[]=[],f=evidenceFixture();
   const io=nativeEvidenceTransport('fixture-app-read',async(url:any,init:any)=>{

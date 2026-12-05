@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -109,7 +110,7 @@ test('title workflow edits, removals and renames use exact-head authorization wi
 });
 test('only the recorded candidate can advance the existing manifest without configuration approval',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'candidate-manifest-'));
-  t.after(()=>rm(dir,{force:true,recursive:true}));
+  t.after(()=>rm(dir, temporaryDirectoryCleanup));
   const git=(...args)=>execFileSync('git',['-C',dir,...args],{encoding:'utf8'}).trim();
   git('init','--quiet');git('config','user.name','Candidate fixture');git('config','user.email','candidate@example.invalid');
   const path='.release-please-manifest.json';

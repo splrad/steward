@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -38,7 +39,7 @@ afterEach(async () => {
   if (activeRace) await Promise.allSettled([activeRace]);
   activeRace = undefined;
   vi.restoreAllMocks();
-  for (const root of roots.splice(0)) await rm(root, {recursive:true, force:true});
+  for (const root of roots.splice(0)) await rm(root, temporaryDirectoryCleanup);
 }, raceTimeout);
 async function fixture(){
   const root=await mkdtemp(join(tmpdir(),'state-write-'));roots.push(root);registerOfflineFixtureRoot(root);

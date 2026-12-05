@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {expect,it} from 'vitest';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -83,5 +84,5 @@ it('creates central maintenance-only state, preserves requests after cache loss 
     const advanced={...claimed,observedAt:'2026-11-01T00:00:00.000Z'};
     await expect(writeReleaseRecords(request('historical-owner',[file('maintenance/12.json',JSON.stringify(advanced)+'\n',digest(JSON.stringify(claimed)+'\n'))],foreignHead))).rejects.toThrow('central maintenance history');
     expect(await git('rev-parse','steward/release-state')).toBe(foreignHead);
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },120000);

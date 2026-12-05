@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -16,7 +17,7 @@ import { releaseProtectionFixture } from './fixtures/release-protection.js';
 vi.setConfig({testTimeout:30_000});
 const {writeReleaseRecords,readReleaseRecords,inspectReleaseEvidence,releaseCommand}=await import(pathToFileURL(resolve('scripts/release-record.mjs')).href);
 const roots:string[]=[];
-afterEach(async()=>{for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 async function gitFixture(unbound=false,configure?:(native:ReturnType<typeof evidenceFixture>)=>void) {
   const root=await mkdtemp(join(tmpdir(),'native-evidence-git-'));roots.push(root);registerOfflineFixtureRoot(root);
   const seed=join(root,'seed'),remote=join(root,'remote.git'),profile=join(root,'profile');await mkdir(seed);await mkdir(profile);

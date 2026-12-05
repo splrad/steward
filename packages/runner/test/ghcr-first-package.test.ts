@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {afterEach,expect,it,vi} from 'vitest';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -9,7 +10,7 @@ import {registerOfflineFixtureRoot,permitOfflineScript} from './offline-fixtures
 import {isolatedBuildEnvironment} from '../src/build-environment.js';
 vi.setConfig({testTimeout:60_000});
 const roots:string[]=[];
-afterEach(async()=>{for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 async function run(script:string) {
   const root=await mkdtemp(join(tmpdir(),'ghcr-offline-'));roots.push(root);registerOfflineFixtureRoot(root);
   const apiConfig=await readFile('config/github-api.json');

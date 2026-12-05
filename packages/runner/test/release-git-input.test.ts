@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { registerOfflineFixtureRoot } from './offline-fixtures.js';
 import { createHash } from 'node:crypto';
 import * as childProcess from 'node:child_process';
@@ -14,7 +15,7 @@ import { receiptDigest } from '../../core/src/release-note-receipt.js';
 import { main } from '../src/index.js';
 
 const folders: string[] = [];
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); for (const folder of folders.splice(0)) rmSync(folder, temporaryDirectoryCleanup); });
 function fixture() {
   const workspace = mkdtempSync(join(tmpdir(), 'steward-git-evidence-')); folders.push(workspace); registerOfflineFixtureRoot(workspace);
   const git = (...args: string[]) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8', windowsHide: true }).trim();

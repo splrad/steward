@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { expect, it, vi, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -25,7 +26,7 @@ function fixture() {
   return {gh,state,requests,setMoved:()=>{moved=true;},setTruncated:()=>{truncated=true;},setLink:()=>{mode='120000';}};
 }
 const roots:string[]=[];
-afterEach(async()=>{vi.clearAllMocks();for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{vi.clearAllMocks();for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 it('reads frozen state blobs through GET only and never derives completion from the state cache',async()=>{
   const f=fixture();const result=await inspectNativeReleaseRecords('example/product',f.gh);
   expect(result.records).toHaveLength(1);expect(result).toMatchObject({repositoryId:1,stateHead:A,completion:{result:'UNKNOWN',reason:'NATIVE_EFFECT_RECONCILIATION_REQUIRED'}});

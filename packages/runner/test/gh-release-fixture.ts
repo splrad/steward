@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { mkdtemp, writeFile, readFile, rm, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import { afterEach, expect } from 'vitest';
 import { NativeGitHubRelease, type GhCommand, type ReleaseTarget, type ReleaseDownload } from '../src/gh-release.js';
 import { sealProductArtifacts, type ProductReleaseManifest } from '../src/release-artifacts.js';
 const roots: string[] = [];
-afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { for (const root of roots.splice(0)) await rm(root, temporaryDirectoryCleanup); });
 export async function ghReleaseFixture(sourceShaOverride?:string, notesBody?:string) {
   const directory = await mkdtemp(join(tmpdir(), 'gh-release-')); roots.push(directory);
   const digest = (s: string) => createHash('sha256').update(s).digest('hex');
