@@ -9,6 +9,9 @@ permissions:
   contents: read
 jobs:
   plan:
+    permissions:
+      contents: read
+      checks: read
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
     runs-on: &linux-runner ubuntu-latest
     timeout-minutes: 10
@@ -29,6 +32,43 @@ jobs:
           path: target
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify a changed GitHub REST version against a real check run
+        if: github.event_name == 'pull_request'
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          import json
+          import os
+          from datetime import date
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+
+          def version(tree):
+              return json.loads(Path(tree, "config/github-api.json").read_text())["version"]
+
+          candidate = version("target")
+          if candidate == version("policy"):
+              raise SystemExit(0)
+          if date.fromisoformat(candidate).isoformat() != candidate:
+              raise ValueError("Invalid GitHub REST API date")
+
+          root = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
+          def read(path):
+              request = Request(root + path, headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                                "X-GitHub-Api-Version": candidate, "Accept": "application/vnd.github+json"})
+              with urlopen(request, timeout=30) as response:
+                  if response.headers.get("X-GitHub-Api-Version-Selected") != candidate:
+                      raise ValueError("GitHub did not select the requested API version")
+                  return json.load(response)
+
+          check_id = read(f"/commits/{os.environ['BASE']}/check-runs?per_page=1")["check_runs"][0]["id"]
+          check = read(f"/check-runs/{int(check_id)}")
+          if (check["id"] != check_id or not isinstance(check["app"]["id"], int) or
+              not isinstance(check["head_sha"], str) or not isinstance(check["name"], str) or
+              "external_id" not in check or "summary" not in check["output"]):
+              raise ValueError("GitHub check run lacks fields consumed by model jobs")
       - id: select
         shell: bash
         env:

@@ -1,3 +1,4 @@
+import apiVersion from '../../../config/github-api.json' with {type:'json'};
 import { afterEach, expect, it, vi } from 'vitest';
 import { access, readdir } from 'node:fs/promises';
 const state = vi.hoisted(() => ({ calls: [] as any[][], failure: false }));
@@ -23,7 +24,7 @@ it.each([
   vi.stubEnv('GH_TOKEN', 'fixture-target'); vi.stubEnv('POLICY_READ_TOKEN', 'fixture-policy');
   await nativeGhCommand(['api', path]);
   expect(state.calls[0]![2].env.GH_TOKEN).toBe('fixture-target');
-  expect(state.calls[0]![1]).toEqual(['api', path]);
+  expect(state.calls[0]![1]).toEqual(['api', '-H', `X-GitHub-Api-Version: ${apiVersion.version}`, path]);
   expect(state.calls[0]![2].env.POLICY_READ_TOKEN).toBeUndefined();
   await expect(access(state.calls[0]![2].env.GH_CONFIG_DIR)).rejects.toMatchObject({ code: 'ENOENT' });
 });

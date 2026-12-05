@@ -1,3 +1,4 @@
+import apiVersion from '../../../config/github-api.json' with {type:'json'};
 import type { PipelineSource } from '../src/release-pipeline-record.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Octokit } from '@octokit/rest';
@@ -7,7 +8,8 @@ afterEach(() => vi.unstubAllEnvs());
 
 function client(pages: unknown[], options: { failPage?: number; next?: string } = {}) {
   const calls: string[] = [];
-  const octokit = new Octokit({ auth: 'fixture-target', request: { fetch: async (input: string | URL | Request) => {
+  const octokit = new Octokit({ auth: 'fixture-target', request: { fetch: async (input: string | URL | Request, init?: RequestInit) => {
+    expect(new Headers(init?.headers).get('x-github-api-version')).toBe(apiVersion.version);
     const url = String(input); calls.push(url);
     const index = calls.length - 1;
     if (options.failPage === index) throw new Error('fixture later page unavailable');

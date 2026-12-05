@@ -1,3 +1,4 @@
+import { GITHUB_API_VERSION } from '../../github/src/api-version.js';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, copyFile, lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -627,7 +628,7 @@ export async function nativePages(path: string, collection: 'jobs' | 'artifacts'
   const result: any[] = [], ids = new Set<number>();
   let total: number | undefined, canonicalRepositoryId: number | undefined;
   const repository = path.split('/').slice(1, 3).join('/'), repositoryPath = `/repos/${repository}`;
-  const request = client.request;
+  const request = client.request.defaults({headers: {'x-github-api-version': GITHUB_API_VERSION}});
   const expectedUrl = new URL(request.endpoint(`GET /${path}`).url);
   const checkedRequest = Object.assign(async (options: Parameters<typeof request>[0]) => {
     const resolved = request.endpoint(options), url = new URL(resolved.url);

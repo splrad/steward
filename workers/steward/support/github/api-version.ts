@@ -1,4 +1,6 @@
-export const GITHUB_API_VERSION = "2026-03-10";
+import apiVersion from "../../../../config/github-api.json";
+
+export const GITHUB_API_VERSION = apiVersion.version;
 export const GITHUB_ACCEPT = "application/vnd.github+json";
 
 export function githubHeaders(token: string, policySha: string): HeadersInit {

@@ -1,3 +1,4 @@
+import { githubHeaders } from '../../github/src/api-version.js';
 import {open,unlink} from 'node:fs/promises';
 import {maxArtifactArchiveBytes} from './artifact-file.js';
 import { createHash } from 'node:crypto';
@@ -11,7 +12,7 @@ export const archiveDigest=(bytes:Uint8Array)=>createHash('sha256').update(bytes
 /** Read the signed storage URL without forwarding the API credential. */
 export async function downloadArtifactArchive(transport:typeof fetch, token:string, fullName:string, artifactId:number, size:number, expectedDigest:string, destination:string, verify:()=>Promise<void>) {
  const timeout=artifactDownloadTimeout(size);
- const redirect=await transport(`https://api.github.com/repos/${fullName}/actions/artifacts/${artifactId}/zip`,{headers:{authorization:`Bearer ${token}`,accept:'application/vnd.github+json'},redirect:'manual',signal:AbortSignal.timeout(60000)});
+ const redirect=await transport(`https://api.github.com/repos/${fullName}/actions/artifacts/${artifactId}/zip`,{headers:githubHeaders(token),redirect:'manual',signal:AbortSignal.timeout(60000)});
  if(redirect.status!==302)throw new Error('ARTIFACT_DOWNLOAD_HTTP_'+redirect.status);
  const url=new URL(redirect.headers.get('location')??'');check(url.protocol==='https:' && !url.username && !url.password && (url.hostname.endsWith('.blob.core.windows.net') || url.hostname.endsWith('.githubusercontent.com')));
  const response=await transport(url,{redirect:'error',signal:AbortSignal.timeout(timeout)});
