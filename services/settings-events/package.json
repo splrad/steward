@@ -9,7 +9,7 @@
     "deploy:check": "cf deploy --prebuilt --dry-run --provision=false"
   },
   "dependencies": {
-    "jose": "6.2.18"
+    "jose": "6.2.19"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.0.0-rc.8",
