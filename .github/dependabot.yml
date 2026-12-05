@@ -1,24 +1,27 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /
+    directories: ["/", "/workers/steward"]
     schedule:
       interval: weekly
       day: monday
       time: "08:00"
-      timezone: Asia/Bangkok
+      timezone: Asia/Shanghai
     groups:
+      shared-npm-security:
+        applies-to: security-updates
+        patterns: [minimatch, typescript, vitest, "@types/node", "@types/mustache"]
       development-dependencies:
         dependency-type: development
         update-types: [minor, patch]
     open-pull-requests-limit: 5
   - package-ecosystem: npm
-    directories: ["/tools/quality-language", "/workers/steward"]
+    directory: /tools/quality-language
     schedule:
       interval: weekly
       day: monday
       time: "08:00"
-      timezone: Asia/Bangkok
+      timezone: Asia/Shanghai
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directories: ["/", "/templates/release", "/templates/repository/.github/workflows"]
@@ -29,7 +32,7 @@ updates:
       interval: weekly
       day: monday
       time: "09:00"
-      timezone: Asia/Bangkok
+      timezone: Asia/Shanghai
     open-pull-requests-limit: 5
   - package-ecosystem: uv
     directory: /tools/template
@@ -37,5 +40,5 @@ updates:
       interval: weekly
       day: monday
       time: "08:00"
-      timezone: Asia/Bangkok
+      timezone: Asia/Shanghai
     open-pull-requests-limit: 5

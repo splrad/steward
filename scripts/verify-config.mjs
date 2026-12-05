@@ -1,4 +1,4 @@
-import {readFile} from 'node:fs/promises';
+import {readdir,readFile} from 'node:fs/promises';
 import {verifyLocalSource} from './security-policy.mjs';
 import {verifyToolchain} from './verify-toolchain.mjs';
 import {assertRepositoryInstructions} from '../packages/runner/dist/index.js';
@@ -17,4 +17,22 @@ const copier=YAML.parse(await readFile('copier.yml','utf8'));
 if(copier._subdirectory!=='templates/repository')throw Error('TEMPLATE_SOURCE');
 const bootstrap=JSON.parse(await readFile('config/governance/bootstrap.json','utf8'));
 if(bootstrap.schemaVersion!==1||!Array.isArray(bootstrap.rules))throw Error('BOOTSTRAP_REGISTRATION');
+const organizationTimezone='Asia/Shanghai';
+function checkTimezone(timezone,path){
+  if(timezone!==organizationTimezone)throw Error(`Expected ${organizationTimezone} in ${path}`);
+}
+for(const directory of ['.github','config/private-lifecycle']){
+  const dependabotPath=directory+'/dependabot.yml';
+  for(const update of YAML.parse(await readFile(dependabotPath,'utf8')).updates){
+    checkTimezone(update.schedule.timezone,dependabotPath);
+  }
+  const renovatePath=directory+'/renovate.json';
+  checkTimezone(JSON.parse(await readFile(renovatePath,'utf8')).timezone,renovatePath);
+}
+for(const name of await readdir('.github/workflows')){
+  if(!/\.ya?ml$/.test(name))continue;
+  const path='.github/workflows/'+name;
+  const workflow=YAML.parse(await readFile(path,'utf8'));
+  for(const schedule of workflow.on?.schedule??[])checkTimezone(schedule.timezone,path);
+}
 console.log('native configuration verified');

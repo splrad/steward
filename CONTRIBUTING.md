@@ -4,6 +4,8 @@ SPLRAD Steward 是组织的共享自动化服务，不是通用的 GitHub 自动
 
 修改代码前，请阅读受影响的配置、Schema、工作流和测试。项目专用行为应保留在仓库配置中，不要在中央工作流中加入临时判断。
 
+组织定时任务和面向维护者的时间说明统一使用北京时间（UTC+8）。配置支持 IANA 时区时，显式填写 `Asia/Shanghai`。
+
 ## 本地环境与检查
 
 Steward 使用 `mise.toml`、`mise.lock` 及 `.mise/locks/` 统一管理 Node.js、npm 和验证工具。
@@ -34,6 +36,8 @@ if ($LASTEXITCODE -ne 0) { throw '验证失败' }
 修改 `packages/runner/src/index.ts` 或其依赖后，必须重建已提交的运行时文件。运行 `npm run build`，再确认 `npm run verify:dist` 通过。
 
 `verify:dist` 重建并逐字节比较 `packages/runner/dist/index.js`，结果须对应当前目标提交。产物一致性、行为、权限和配置分别验证。
+
+本仓依赖 PR 的原生源码 CI 在隔离的 PR 作业中重建 runner。仅当 `index.js` 与提交内容有差异时，Linux 作业保存重建文件并保留验证失败。Worker 将机器人分支的失败运行通知默认分支的 `dependency-runner.yml`。接收方核对 PR、改动范围、运行、attempt 和产物摘要，仅将该文件回写到预期 head。新提交重新走双平台源码验证。
 
 Renovate 在 `config/github-api.json` 更新 GitHub REST API 日期。runner 从所用控制器提交读取该文件，Worker 在构建时读取，模型作业使用控制器派发时传入的日期。仅变更日期时无需重建已提交的 runner 文件。升级前仍须核对 GitHub 公告中的响应字段变化，并通过 runner、Worker 和模型派发契约测试。
 

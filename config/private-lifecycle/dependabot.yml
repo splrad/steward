@@ -12,7 +12,7 @@ updates:
       interval: weekly
       day: monday
       time: "09:30"
-      timezone: Asia/Bangkok
+      timezone: Asia/Shanghai
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(actions)"

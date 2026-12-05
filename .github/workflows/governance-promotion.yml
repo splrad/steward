@@ -5,7 +5,8 @@ on:
     types: [completed]
     branches: [main]
   schedule:
-    - cron: 37 1 * * *
+    - cron: 37 9 * * *
+      timezone: Asia/Shanghai
   workflow_dispatch:
 permissions:
   contents: read

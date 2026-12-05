@@ -3,6 +3,7 @@ run-name: Central maintenance ${{ github.event.workflow_run.id }} attempt ${{ gi
 on:
   schedule:
     - cron: '17 * * * *'
+      timezone: Asia/Shanghai
   workflow_run:
     workflows:
       - SPLRAD Steward / Sync Managed Files

@@ -224,6 +224,21 @@ jobs:
           suites=(packages/runner/test/{governance-promotion,build-environment,git-snapshot}.test.ts)
           for suite in "${suites[@]}"; do test -f "$suite"; done
           npm exec --offline -- vitest run "${suites[@]}"
+      - name: Verify the committed runner
+        id: dist
+        if: runner.os != 'Windows' || needs.plan.outputs.profile == 'full'
+        working-directory: target
+        env:
+          STEWARD_EXPORT_RUNNER: ${{ runner.os == 'Linux' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id && (github.event.pull_request.user.id == 49699333 || github.event.pull_request.user.id == 29139614) }}
+        run: npm run verify:dist
+      - name: Preserve the rebuilt dependency bundle
+        if: failure() && steps.dist.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dependency-bundle/index.js
+          if-no-files-found: error
+          retention-days: 1
       - name: Node tests and configuration
         id: full-tests
         if: runner.os != 'Windows' || needs.plan.outputs.profile == 'full'
@@ -234,10 +249,10 @@ jobs:
         shell: bash
         run: |
           python scripts/test/steward_ci_lock_test.py
+          python scripts/test/dependency_runner_test.py
           npm test
           npm run typecheck
           npm run verify:config -- --toolchain-root "$GITHUB_WORKSPACE/policy"
-          npm run verify:dist
       - name: Test template promotion with native Git
         working-directory: target
         run: uv run --project tools/template --frozen python tools/template/test_promotion.py
