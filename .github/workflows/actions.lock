@@ -7,38 +7,38 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/business-flow-acceptance.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/dependency-runner.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
     '.github/workflows/deployment-receipts.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/governance-promotion.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/maintenance-event.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/native-review.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/pages-maintenance-event.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/pr-labeler.yml':
         - 'actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13'
     '.github/workflows/pr-release-impact.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/pr-title-reusable.yml':
         - 'amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5'
     '.github/workflows/pr-title.yml': []
@@ -47,36 +47,36 @@ workflows:
         - 'actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/product-controller.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
     '.github/workflows/quality-language-summary.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/release-candidate-event.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/release-cycle-event.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/steward-source.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/sync-managed.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
     '.github/workflows/template-release.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+        - 'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92'
         - 'release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea'
 dependencies:
     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1':
@@ -124,9 +124,9 @@ dependencies:
         commit: 'sha1-45996ed1f6d02564a971a2fa1b5860e934307cf7'
         owner_id: 16785467
         repo_id: 262236530
-    'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78':
-        ref: 'v5.3.0'
-        commit: 'sha1-924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
+    'jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92':
+        ref: 'v5.5.0'
+        commit: 'sha1-7e2b3c3d1450331892809a84e22e30e3f52c1e92'
         owner_id: 216188
         repo_id: 738284564
     'release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea':
