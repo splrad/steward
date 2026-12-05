@@ -9,7 +9,8 @@ class FixtureTemporaryDirectory(tempfile.TemporaryDirectory):
         # Windows sharing and lock violations can outlive the child process.
         for attempt in range(6):
             try:
-                return super().cleanup()
+                super().cleanup()
+                break
             except PermissionError as error:
                 if getattr(error, "winerror", None) not in (32, 33) or attempt == 5:
                     raise

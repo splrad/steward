@@ -47,7 +47,6 @@ class CopierTests(unittest.TestCase):
 
     def tearDown(self):
         self.transport.stop()
-        self.temp.cleanup()
 
     def git(self, cwd, *args):
         return subprocess.check_output(['git', '-c', 'core.hooksPath=', '-c', 'core.autocrlf=false', *args], cwd=cwd, stderr=subprocess.PIPE).decode().strip()
