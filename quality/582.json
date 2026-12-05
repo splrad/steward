@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "repositoryId": 1296724484,
+  "pullRequestNumber": 582,
+  "currentHead": "383fdd25fb49b70a4e2ee4cf4d8a925cc55ed56c",
+  "configVersion": "quality-native-comments-v1",
+  "heads": {
+    "383fdd25fb49b70a4e2ee4cf4d8a925cc55ed56c": {
+      "sourceSetDigest": "fcff869d516272ba618b7af328a9a83824da7049b940afae335750ca848e635d",
+      "sources": [
+        {
+          "sourceCommentId": "review-comment:4812349830",
+          "sourceCommit": "105253396935a2be607b25c1033fdb4df8036153",
+          "sourceUrl": "https://github.com/splrad/steward/pull/582#discussion_r4812349830",
+          "severity": "原文未说明",
+          "bodyMarkdown": "## Explicit returns mixed with implicit (fall through) returns\n\nMixing implicit and explicit returns may indicate an error, as implicit returns always return None.\n\n---\n\n<p>To fix this kind of issue, make all code paths return consistently—either always explicit with the same value or always implicit when no meaningful value is returned.</p>\n<p>Best fix here (without changing functionality): remove the explicit <code>return</code> before <code>super().cleanup()</code> and just call it, then <code>break</code> out of the retry loop on success. This keeps behavior identical (<code>cleanup</code> still returns <code>None</code>), preserves retry/raise logic, and eliminates mixed explicit/implicit return flow that CodeQL warns about.</p>\n<p>Change needed in <code>tools/template/fixture_tempdir.py</code> inside <code>FixtureTemporaryDirectory.cleanup</code>:</p>\n<ul>\n<li>Replace <code>return super().cleanup()</code> with:\n<ul>\n<li><code>super().cleanup()</code></li>\n<li><code>break</code></li>\n</ul>\n</li>\n<li>No imports, new methods, or new definitions are required.</li>\n</ul>",
+          "updatedAt": "2026-12-05T17:39:08Z"
+        }
+      ],
+      "keys": [
+        "6ddb3b84bb116546973f0605660e4e81d940a69f17ec549323c7d6e93177d46b"
+      ],
+      "checkId": null,
+      "externalId": "splrad-quality:1296724484:582:383fdd25fb49b70a4e2ee4cf4d8a925cc55ed56c",
+      "observedAt": "2026-12-05T17:44:04.344Z"
+    }
+  },
+  "entries": {
+    "6ddb3b84bb116546973f0605660e4e81d940a69f17ec549323c7d6e93177d46b": {
+      "key": "6ddb3b84bb116546973f0605660e4e81d940a69f17ec549323c7d6e93177d46b",
+      "segment": {
+        "sourceCommentId": "review-comment:4812349830",
+        "sourceCommit": "105253396935a2be607b25c1033fdb4df8036153",
+        "sourceUrl": "https://github.com/splrad/steward/pull/582#discussion_r4812349830",
+        "severity": "原文未说明",
+        "bodyMarkdown": "## Explicit returns mixed with implicit (fall through) returns\n\nMixing implicit and explicit returns may indicate an error, as implicit returns always return None.\n\n---\n\n<p>To fix this kind of issue, make all code paths return consistently—either always explicit with the same value or always implicit when no meaningful value is returned.</p>\n<p>Best fix here (without changing functionality): remove the explicit <code>return</code> before <code>super().cleanup()</code> and just call it, then <code>break</code> out of the retry loop on success. This keeps behavior identical (<code>cleanup</code> still returns <code>None</code>), preserves retry/raise logic, and eliminates mixed explicit/implicit return flow that CodeQL warns about.</p>\n<p>Change needed in <code>tools/template/fixture_tempdir.py</code> inside <code>FixtureTemporaryDirectory.cleanup</code>:</p>\n<ul>\n<li>Replace <code>return super().cleanup()</code> with:\n<ul>\n<li><code>super().cleanup()</code></li>\n<li><code>break</code></li>\n</ul>\n</li>\n<li>No imports, new methods, or new definitions are required.</li>\n</ul>",
+        "segmentIndex": 0,
+        "originalIdentifiers": [
+          "<code>return</code>",
+          "<code>super().cleanup()</code>",
+          "<code>break</code>",
+          "<code>cleanup</code>",
+          "<code>None</code>",
+          "<code>tools/template/fixture_tempdir.py</code>",
+          "<code>FixtureTemporaryDirectory.cleanup</code>",
+          "<code>return super().cleanup()</code>",
+          "retry/raise",
+          "explicit/implicit",
+          "tools/template/fixture_tempdir.py"
+        ]
+      },
+      "configVersion": "quality-native-comments-v1",
+      "result": null,
+      "attempts": [],
+      "nextCheckAt": null,
+      "errorCode": null
+    }
+  },
+  "cursor": 0
+}
