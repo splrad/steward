@@ -51,9 +51,16 @@
       },
       "configVersion": "quality-native-comments-v1",
       "result": null,
-      "attempts": [],
-      "nextCheckAt": null,
-      "errorCode": null
+      "attempts": [
+        {
+          "startedAt": "2026-12-05T17:45:24.822Z",
+          "status": "UNKNOWN",
+          "model": null,
+          "usage": null
+        }
+      ],
+      "nextCheckAt": "2026-12-05T17:46:24.822Z",
+      "errorCode": "RESPONSE_UNKNOWN"
     }
   },
   "cursor": 0
