@@ -148,3 +148,26 @@ test('reports an intervening external deployment and avoids an obsolete rollback
   await assert.rejects(releaseWorker(io,build,source),/deployment history/);
   assert.deepEqual(state.writes,['upload',nextId]);
 });
+
+for (const change of ['deployment','version','split']) {
+  test('refuses an observed allocation changed before the writer starts: '+change,async()=>{
+    const {io,build,state,deploy}=fixture();
+    const baseline=await releaseWorker(io,build,source,true);
+    if(change==='deployment')state.current=deploy(oldId);
+    if(change==='version')state.current.versions[0].version_id=nextId;
+    if(change==='split')state.current.versions[0].percentage=50;
+    await assert.rejects(releaseWorker(io,build,source,false,baseline));
+    assert.deepEqual(state.writes,[]);
+  });
+}
+test('normalizes omitted compatibility flags before and after activation',async()=>{
+  const {io,build,old,versions}=fixture();
+  delete build.metadata.compatibility_flags;
+  delete old.compatibility_flags;
+  const oldModules=old.modules;old.modules=build.modules;
+  assert.equal((await releaseWorker(io,build,source,true)).status,'unchanged');
+  old.modules=oldModules;
+  const upload=io.upload;
+  io.upload=async data=>{const next=await upload(data);delete versions.get(next.id).compatibility_flags;return next;};
+  assert.equal((await releaseWorker(io,build,source)).status,'deployed');
+});

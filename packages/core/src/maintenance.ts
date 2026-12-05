@@ -57,7 +57,7 @@ export function decodeMaintenanceRecord(bytes:Uint8Array,repositoryId:number,pat
   return structuredClone(v);
 }
 /** Classify complete native job facts, retaining prior successful jobs after partial reruns. */
-export function maintenanceDisposition(record:MaintenanceRecord):'FAILED'|'SATISFIED'|'UNKNOWN'|'EXHAUSTED' {
+export function maintenanceDisposition(record:MaintenanceRecord, verifiedLegacyPromotion=false):'FAILED'|'SATISFIED'|'UNKNOWN'|'EXHAUSTED' {
   const attempts=[...new Set(record.jobs.map(j=>j.attempt))].sort((a,b)=>a-b);
   if(attempts.length!==record.runAttempt||attempts.some((attempt,i)=>attempt!==i+1))return 'UNKNOWN';
   const latest=new Map<string,MaintenanceJob>();
@@ -67,13 +67,14 @@ export function maintenanceDisposition(record:MaintenanceRecord):'FAILED'|'SATIS
   const promotion=record.workflowFile==='governance-promotion.yml';
   const expected=maintenanceJobKeys(record.workflowFile).filter(key=>key!=='automation-health');
   // Older promotions have exactly one job. New definitions always report conditional jobs, including skips.
-  const historical=promotion&&business.length===1&&business[0]?.key==='promote';
+  const historical=promotion&&verifiedLegacyPromotion&&business.length===1&&business[0]?.key==='promote';
   if(!historical&&expected.some(key=>!business.some(j=>j.key===key)))return 'UNKNOWN';
   if(promotion && record.conclusion==='success') {
     const outcomes=expected.map(key=>business.find(job=>job.key===key)?.conclusion);
     if(outcomes[0]!=='success')return 'UNKNOWN';
     if(historical)return 'SATISFIED';
     const [,build,observe,deploy]=outcomes;
+    if(deploy==='skipped'&&failures.size)return 'UNKNOWN';
     if(build==='skipped'&&observe==='skipped'&&deploy==='skipped')return 'SATISFIED';
     if(build==='success'&&observe==='success'&&['success','skipped'].includes(deploy!))return 'SATISFIED';
     return 'UNKNOWN';

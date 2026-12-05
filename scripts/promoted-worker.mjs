@@ -12,7 +12,8 @@ const healthURL = 'https://splrad-steward-runtime.alearner-5ef.workers.dev/healt
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const shaPattern = /^[a-f0-9]{40}$/;
 const runtimeKeys = ['compatibility_date', 'compatibility_flags', 'migration_tag', 'limits', 'usage_model'];
-const runtime = version => Object.fromEntries(runtimeKeys.filter(key => version[key] != null).map(key => [key, version[key]]));
+const runtime = version => ({...Object.fromEntries(runtimeKeys.filter(key => version[key] != null).map(key => [key, version[key]])),
+  compatibility_flags:version.compatibility_flags ?? []});
 // Four observations with 8s read timeouts bound verification and leave time for recovery.
 const lastObservation = 3;
 const bindings = version => [...version.bindings].sort((a,b) => a.name.localeCompare(b.name));
@@ -76,11 +77,19 @@ async function confirm(io, deployment, version, previousId) {
   assert.equal(onlyVersion(current), version.id);
 }
 
-export async function releaseWorker(io, build, source, observeOnly = false) {
+function checkBaseline(deployment, baseline) {
+  const version = onlyVersion(deployment);
+  assert.ok(deployment.id === baseline.deployment && version === baseline.version && baseline.percentage === 100,
+    'Production moved from the observed allocation');
+}
+
+export async function releaseWorker(io, build, source, observeOnly = false, observed) {
   assert.match(source, shaPattern);
   await io.checkSource();
   const previous = await io.latest();
   const oldId = onlyVersion(previous);
+  const baseline = observed ?? {deployment:previous.id,version:oldId,percentage:100};
+  checkBaseline(previous, baseline);
   const old = await io.version(oldId);
   assert.equal(old.id, oldId);
   const oldDigest = servingDigest(old);
@@ -101,7 +110,8 @@ export async function releaseWorker(io, build, source, observeOnly = false) {
   if (oldDigest === build.digest && isDeepStrictEqual(runtime(old), targetRuntime)) {
     return {status:'unchanged', deployment:previous.id, version:oldId, percentage:100, digest:oldDigest};
   }
-  if (observeOnly) return {status:'changed', previous:oldId, digest:build.digest};
+  if (observeOnly) return {status:'changed', ...baseline, digest:build.digest};
+  checkBaseline(await io.latest(), baseline);
   const {migration_tag, ...settings} = targetRuntime;
   const upload = await io.upload({...settings,
     ...(migration_tag ? {migrations:{old_tag:migration_tag,new_tag:migration_tag,steps:[]}} : {}),
@@ -125,7 +135,7 @@ export async function releaseWorker(io, build, source, observeOnly = false) {
   assert.ok(isDeepStrictEqual(runtime({...next,migration_tag:next.migration_tag ?? pending?.new_tag}), targetRuntime),
     'Uploaded version changed production settings');
   await io.checkSource();
-  assert.equal((await io.latest()).id, previous.id, 'Production moved before rollout');
+  checkBaseline(await io.latest(), baseline);
   const switched = await activate(io, next.id, previous.id);
   // An operator can deploy outside the workflow concurrency group. Never restore an
   // obsolete predecessor or declare success across an intervening deployment.
@@ -202,9 +212,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   assert.ok(build.migrationTag, 'Missing expected Durable Object migration tag');
   const io = productionIO(CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, STEWARD_CONTROLLER_SHA, GH_TOKEN);
   const observe = process.argv[3] === '--observe';
-  const result = await releaseWorker(io,build,STEWARD_CONTROLLER_SHA,observe);
+  const baseline = observe ? undefined : JSON.parse(process.env.STEWARD_OBSERVED_ALLOCATION ?? 'null');
+  if (!observe) assert.ok(baseline, 'Missing observed production allocation');
+  const result = await releaseWorker(io,build,STEWARD_CONTROLLER_SHA,observe,baseline);
   if (observe && process.env.GITHUB_OUTPUT) {
-    await appendFile(process.env.GITHUB_OUTPUT, `changed=${result.status === 'changed'}\naccount=${CLOUDFLARE_ACCOUNT_ID}\n`);
+    const allocation = JSON.stringify({deployment:result.deployment,version:result.version,percentage:result.percentage});
+    await appendFile(process.env.GITHUB_OUTPUT, `changed=${result.status === 'changed'}\naccount=${CLOUDFLARE_ACCOUNT_ID}\nallocation=${allocation}\n`);
   }
   console.log(JSON.stringify(result));
 }

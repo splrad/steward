@@ -131,6 +131,7 @@ jobs:
     outputs:
       changed: ${{ steps.compare.outputs.changed }}
       account: ${{ steps.compare.outputs.account }}
+      allocation: ${{ steps.compare.outputs.allocation }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -182,6 +183,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ needs.worker-observe.outputs.account }}
+          STEWARD_OBSERVED_ALLOCATION: ${{ needs.worker-observe.outputs.allocation }}
           STEWARD_WORKER_MIGRATION_TAG: ${{ needs.worker-build.outputs.migration }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKER_DEPLOY_TOKEN }}
           STEWARD_CONTROLLER_SHA: ${{ github.workflow_sha }}

@@ -354,6 +354,9 @@ it('wires trusted native validation and serialized promotion without upstream ar
   expect(deploy.needs).toEqual(['worker-build','worker-observe']);
   expect(deploy.if).toBe("needs.worker-observe.outputs.changed == 'true'");
   expect(deploy.environment.name).toBe('steward-automation');
+  expect(observe.outputs.allocation).toBe('${{ steps.compare.outputs.allocation }}');
+  expect(deploy.steps.at(-1).env.STEWARD_OBSERVED_ALLOCATION).toBe('${{ needs.worker-observe.outputs.allocation }}');
+  expect(deploy.concurrency).toMatchObject({group:'steward-production-worker-release','cancel-in-progress':false});
   expect(deploy.steps.at(-1).env.CLOUDFLARE_API_TOKEN).toBe('${{ secrets.CLOUDFLARE_WORKER_DEPLOY_TOKEN }}');
   expect(promote.jobs.promote.steps.filter((s:any)=>s.env?.GOVERNANCE_APP_PRIVATE_KEY)).toHaveLength(1);
   const preflight=promote.jobs.promote.steps.find((s:any)=>s.id==='source'),write=promote.jobs.promote.steps.find((s:any)=>s.env?.GOVERNANCE_APP_PRIVATE_KEY);
