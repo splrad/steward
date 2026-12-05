@@ -243,6 +243,12 @@ class CopierTests(unittest.TestCase):
         self.commit(self.product, 'Adopt historical template')
         document = self.product / path
         original = document.read_bytes()
+        title_path = '.github/workflows/pr-title.yml'
+        title_workflow = self.product / title_path
+        original_title = title_workflow.read_bytes()
+        reusable = b'pr-title-reusable.yml@'
+        old_ref = reusable + historic.encode()
+        self.assertIn(old_ref, original_title)
 
         config.write_bytes(retired)
         current = self.commit(self.central, 'Retire delivery of release copy')
@@ -276,7 +282,8 @@ class CopierTests(unittest.TestCase):
         self.assertIn(b'\r\n', document.read_bytes())
         self.assertEqual(self.git(self.product, 'status', '--porcelain'), '')
         result = bridge.render(self.central, self.product, current, 'update')
-        self.assertEqual(result['paths'], ['.copier-answers.yml', path])
+        self.assertEqual(result['paths'], ['.copier-answers.yml', path, title_path])
+        self.assertEqual(title_workflow.read_bytes(), original_title.replace(old_ref, reusable + current.encode()))
         self.assertFalse(document.exists())
         self.commit(self.product, 'Adopt template without release copy')
         self.assertEqual(bridge.render(self.central, self.product, current, 'update')['paths'], [])
