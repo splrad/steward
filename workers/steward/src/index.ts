@@ -436,16 +436,15 @@ export async function handleWebhook(request: Request, env: Env): Promise<Respons
 }
 
 async function dispatchDependencyRunner(env: Env, event: string, payload: any) {
-  if (event !== 'pull_request' || !['opened','synchronize','reopened','ready_for_review'].includes(payload.action)) return;
-  const {repository, pull_request: pull} = payload;
-  if (repository?.id !== CENTRAL.id || repository.full_name !== CENTRAL.name || pull?.state !== 'open'
-    || pull.draft || pull.base?.repo?.id !== CENTRAL.id || pull.base.ref !== 'main'
-    || pull.head?.repo?.id !== CENTRAL.id || !Number.isSafeInteger(pull.number) || pull.number < 1
-    || !/^[a-f0-9]{40}$/.test(pull.head.sha)) return;
-  const prefix = pull.user?.id === 49699333 ? 'dependabot/npm_and_yarn/' : pull.user?.id === 29139614 ? 'renovate/' : null;
-  if (!prefix || !pull.head.ref.startsWith(prefix)) return;
+  const run = payload.workflow_run;
+  if (event !== 'workflow_run' || payload.action !== 'completed' || payload.repository?.id !== CENTRAL.id
+    || run?.workflow_id !== 424176722 || run.path !== '.github/workflows/steward-source.yml'
+    || run.event !== 'pull_request' || run.conclusion !== 'failure' || run.head_repository?.id !== CENTRAL.id
+    || !/^(dependabot\/npm_and_yarn|renovate)\//.test(run.head_branch)) return;
+  const identity = /^Product CI ([1-9]\d*) ([a-f0-9]{40}) ([a-f0-9]{40})$/.exec(run.display_title);
+  if (!identity || identity[3] !== run.head_sha || !Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_attempt)) return;
   await new BoundedGitHub(env).json(CENTRAL.id, '/repos/splrad/steward/actions/workflows/dependency-runner.yml/dispatches',
-    'POST', {ref: 'main', inputs: {pull: String(pull.number), head: pull.head.sha}});
+    'POST', {ref: 'main', inputs: {pull: identity[1], head: run.head_sha, run_id: String(run.id), attempt: String(run.run_attempt)}});
 }
 
 async function handleExistingEvent(env:Env,event:string,payload:any,deliveryId:string,action:string):Promise<Response> {

@@ -35,7 +35,7 @@ if ($LASTEXITCODE -ne 0) { throw '验证失败' }
 
 `verify:dist` 重建并逐字节比较 `packages/runner/dist/index.js`，结果须对应当前目标提交。产物一致性、行为、权限和配置分别验证。
 
-Steward 的 Dependabot 或 Renovate PR 更新根目录 npm 锁文件时，Worker 通知默认分支的 `dependency-runner.yml`。该工作流核对实际 PR 和改动范围，在只读作业中构建当前 head。有打包差异时，独立作业再核对 PR，仅将 `packages/runner/dist/index.js` 提交到预期 head，后续 PR CI 继续验证最终结果。代码与依赖混合修改的 PR 由贡献者运行上述构建命令。
+本仓依赖 PR 的原生源码 CI 在隔离的 PR 作业中重建 runner。仅当 `index.js` 与提交内容有差异时，Linux 作业保存重建文件并保留验证失败。Worker 将机器人分支的失败运行通知默认分支的 `dependency-runner.yml`。接收方核对 PR、改动范围、运行、attempt 和产物摘要，仅将该文件回写到预期 head。新提交重新走双平台源码验证。
 
 Renovate 在 `config/github-api.json` 更新 GitHub REST API 日期。runner 从所用控制器提交读取该文件，Worker 在构建时读取，模型作业使用控制器派发时传入的日期。仅变更日期时无需重建已提交的 runner 文件。升级前仍须核对 GitHub 公告中的响应字段变化，并通过 runner、Worker 和模型派发契约测试。
 

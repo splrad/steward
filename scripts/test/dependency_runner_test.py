@@ -1,7 +1,10 @@
+import hashlib
 import importlib.util
+import io
 import os
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -48,6 +51,72 @@ class DependencyRunnerTest(unittest.TestCase):
         with patch.object(runner, "github", side_effect=[self.pr, [self.files[:1]]]):
             self.assertIsNone(runner.current_pull(570, HEAD))
 
+    def test_admission_rejects_drafts_non_bot_and_non_main(self):
+        for field, value in [
+            ("draft", True),
+            ("user", {"id": 1}),
+            ("base", {"repo": {"id": runner.REPO_ID}, "ref": "release"}),
+        ]:
+            self.assertFalse(runner.eligible({**self.pr, field: value}, 570, HEAD))
+
+    def test_producer_requires_latest_bound_attempt_and_accepts_a_moved_base_with_native_link(
+        self,
+    ):
+        self.pr["base"]["sha"] = "b" * 40
+        run = {
+            "id": 81,
+            "run_attempt": 2,
+            "workflow_id": 424176722,
+            "path": ".github/workflows/steward-source.yml",
+            "event": "pull_request",
+            "status": "completed",
+            "conclusion": "failure",
+            "display_title": f"Product CI 570 {'c' * 40} {HEAD}",
+            "repository": self.pr["base"]["repo"],
+            "head_repository": self.pr["head"]["repo"],
+            "head_sha": HEAD,
+            "head_branch": self.pr["head"]["ref"],
+            "pull_requests": [self.pr],
+        }
+        with patch.object(runner, "github", return_value=run):
+            self.assertTrue(runner.source_run(self.pr, 81, 2))
+            self.assertFalse(runner.source_run(self.pr, 81, 1))
+            run["pull_requests"] = []
+            self.assertFalse(runner.source_run(self.pr, 81, 2))
+
+    def test_collects_only_the_verified_single_bundle(self):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as z:
+            z.writestr("index.js", b"generated")
+        archive = output.getvalue()
+        artifact = {
+            "id": 7,
+            "name": "runner-81-2",
+            "expired": False,
+            "digest": "sha256:" + hashlib.sha256(archive).hexdigest(),
+            "workflow_run": {
+                "id": 81,
+                "repository_id": runner.REPO_ID,
+                "head_repository_id": runner.REPO_ID,
+                "head_sha": HEAD,
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "result"
+            with patch.object(
+                runner, "github", side_effect=[[{"artifacts": [artifact]}], archive]
+            ):
+                self.assertTrue(runner.collect(81, 2, HEAD, target))
+            self.assertEqual(target.read_bytes(), b"generated")
+            artifact["digest"] = "sha256:" + "0" * 64
+            with (
+                patch.object(
+                    runner, "github", side_effect=[[{"artifacts": [artifact]}], archive]
+                ),
+                self.assertRaisesRegex(ValueError, "digest"),
+            ):
+                runner.collect(81, 2, HEAD, target)
+
     def test_writer_targets_one_bundle_on_the_expected_head_and_skips_an_advanced_branch(
         self,
     ):
@@ -60,7 +129,16 @@ class DependencyRunnerTest(unittest.TestCase):
                 {"data": {"createCommitOnBranch": {"commit": {"oid": HEAD}}}},
             ]
             with (
-                patch.dict(os.environ, {"PULL": "570", "HEAD_SHA": HEAD}),
+                patch.dict(
+                    os.environ,
+                    {
+                        "PULL": "570",
+                        "HEAD_SHA": HEAD,
+                        "SOURCE_RUN": "81",
+                        "SOURCE_ATTEMPT": "1",
+                    },
+                ),
+                patch.object(runner, "source_run", return_value=True),
                 patch("sys.argv", ["runner", "publish", str(bundle)]),
             ):
                 with patch.object(runner, "github", side_effect=responses) as api:

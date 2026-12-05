@@ -1,4 +1,4 @@
-name: Rebuild dependency PR runner
+name: Publish rebuilt dependency PR runner
 on:
   workflow_dispatch:
     inputs:
@@ -8,7 +8,14 @@ on:
       head:
         required: true
         type: string
+      run_id:
+        required: true
+        type: string
+      attempt:
+        required: true
+        type: string
 permissions:
+  actions: read
   contents: read
   pull-requests: read
 concurrency:
@@ -17,64 +24,11 @@ concurrency:
 env:
   PULL: ${{ inputs.pull }}
   HEAD_SHA: ${{ inputs.head }}
+  SOURCE_RUN: ${{ inputs.run_id }}
+  SOURCE_ATTEMPT: ${{ inputs.attempt }}
 jobs:
-  build:
-    if: github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha && github.actor_id == '301115370'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    outputs:
-      artifact: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - id: admit
-        run: python scripts/dependency-runner.py admit
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
-        if: steps.admit.outputs.eligible == 'true'
-        env:
-          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise.toml
-          MISE_LOCKED_VERIFY_PROVENANCE: '1'
-          MISE_SAFE: '1'
-          MISE_NODE_COMPILE: 'false'
-        with:
-          version: 2026.12.3
-          install_args: --locked
-          cache: false
-          env: false
-          persist_github_token: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: steps.admit.outputs.eligible == 'true'
-        with:
-          ref: ${{ inputs.head }}
-          path: target
-          persist-credentials: false
-      - id: rebuild
-        if: steps.admit.outputs.eligible == 'true'
-        working-directory: target
-        shell: bash
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          node scripts/build-runner.mjs
-          if [[ -n "$(git status --porcelain -- packages/runner/dist)" ]]; then
-            test "$(git status --porcelain -- packages/runner/dist)" = " M packages/runner/dist/index.js"
-            node scripts/verify-dist.mjs
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
-          fi
-      - id: upload
-        if: steps.rebuild.outputs.changed == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: runner-${{ github.run_id }}-${{ github.run_attempt }}
-          path: target/packages/runner/dist/index.js
-          if-no-files-found: error
-          retention-days: 1
   publish:
-    needs: build
-    if: needs.build.outputs.artifact != ''
+    if: github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha && github.actor_id == '301115370'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     environment:
@@ -85,19 +39,20 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ needs.build.outputs.artifact }}
-          path: ${{ runner.temp }}/dependency-bundle
-          merge-multiple: true
-          digest-mismatch: error
+      - id: collect
+        run: python scripts/dependency-runner.py collect "$RUNNER_TEMP/dependency-runner.js"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - id: app
+        if: steps.collect.outputs.changed == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           client-id: Iv23liuSr0qd4WLJdZhH
           private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
+          permission-actions: read
           permission-contents: write
           permission-pull-requests: read
-      - run: python scripts/dependency-runner.py publish "$RUNNER_TEMP/dependency-bundle/index.js"
+      - run: python scripts/dependency-runner.py publish "$RUNNER_TEMP/dependency-runner.js"
+        if: steps.collect.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

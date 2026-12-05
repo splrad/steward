@@ -1,11 +1,14 @@
-"""Bind a runner rebuild to the live dependency PR before checkout and again before publication."""
+"""Bind a runner rebuild to the live dependency PR and verify its producer before publication."""
 
 import base64
+import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 REPO = "splrad/steward"
@@ -18,18 +21,17 @@ MANIFESTS = {
 }
 
 
-def github(*args, payload=None):
+def github(*args, payload=None, binary=False):
     version = json.loads(
         (Path(__file__).resolve().parents[1] / "config/github-api.json").read_text()
     )["version"]
     command = ["gh", "api", "-H", "X-GitHub-Api-Version: " + version, *args]
     if payload is not None:
         command += ["--input", "-"]
-    return json.loads(
-        subprocess.check_output(
-            command, input=json.dumps(payload).encode() if payload else None
-        )
+    raw = subprocess.check_output(
+        command, input=json.dumps(payload).encode() if payload else None
     )
+    return raw if binary else json.loads(raw)
 
 
 def eligible(pr, number, head):
@@ -72,14 +74,95 @@ def current_pull(number, head):
     return pr
 
 
+def source_run(pr, run_id, attempt):
+    run = github(f"repos/{REPO}/actions/runs/{run_id}")
+    title = re.fullmatch(
+        r"Product CI ([1-9]\d*) ([a-f0-9]{40}) ([a-f0-9]{40})", run["display_title"]
+    )
+    if not title or int(title[1]) != pr["number"] or title[3] != pr["head"]["sha"]:
+        return False
+    # A live PR base can advance after the build. Prefer its native association.
+    links = run["pull_requests"]
+    bound = any(
+        row["number"] == pr["number"]
+        and row["base"]["ref"] == pr["base"]["ref"]
+        and row["base"]["repo"]["id"] == REPO_ID
+        and row["head"]["repo"]["id"] == REPO_ID
+        and row["head"]["sha"] == pr["head"]["sha"]
+        for row in links
+    )
+    if not (bound if links else title[2] == pr["base"]["sha"]):
+        return False
+    return (
+        run["id"] == run_id
+        and run["run_attempt"] == attempt
+        and run["workflow_id"] == 424176722
+        and run["path"] == ".github/workflows/steward-source.yml"
+        and run["event"] == "pull_request"
+        and run["status"] == "completed"
+        and run["conclusion"] == "failure"
+        and run["repository"]["id"] == REPO_ID
+        and run["head_repository"]["id"] == REPO_ID
+        and run["head_branch"] == pr["head"]["ref"]
+        and run["head_sha"] == pr["head"]["sha"]
+    )
+
+
+def collect(run_id, attempt, head, output):
+    name = f"runner-{run_id}-{attempt}"
+    pages = github(
+        "--paginate",
+        "--slurp",
+        f"repos/{REPO}/actions/runs/{run_id}/artifacts?name={name}&per_page=100",
+    )
+    matches = [
+        a
+        for page in pages
+        for a in page["artifacts"]
+        if a["name"] == name and not a["expired"]
+    ]
+    if not matches:
+        return False
+    (artifact,) = matches
+    origin = artifact["workflow_run"]
+    if (
+        origin["id"],
+        origin["repository_id"],
+        origin["head_repository_id"],
+        origin["head_sha"],
+    ) != (run_id, REPO_ID, REPO_ID, head):
+        raise ValueError("Artifact source mismatch")
+    data = github(
+        f"repos/{REPO}/actions/artifacts/{int(artifact['id'])}/zip", binary=True
+    )
+    if "sha256:" + hashlib.sha256(data).hexdigest() != artifact["digest"]:
+        raise ValueError("Artifact digest mismatch")
+    # Read one fixed member as data. Archive paths are never extracted into the writer.
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        (member,) = archive.infolist()
+        if (
+            member.filename != "index.js"
+            or not 0 < member.file_size <= 100 * 1024 * 1024
+        ):
+            raise ValueError("Invalid runner bundle artifact")
+        output.write_bytes(archive.read(member))
+    return True
+
+
 def main():
     number, head = int(os.environ["PULL"]), os.environ["HEAD_SHA"]
     if number <= 0 or not re.fullmatch("[a-f0-9]{40}", head):
         raise ValueError("Invalid dependency PR identity")
     pr = current_pull(number, head)
-    if sys.argv[1] == "admit":
+    run_id, attempt = int(os.environ["SOURCE_RUN"]), int(os.environ["SOURCE_ATTEMPT"])
+    if run_id <= 0 or attempt <= 0:
+        raise ValueError("Invalid workflow attempt")
+    if pr is not None and not source_run(pr, run_id, attempt):
+        pr = None
+    if sys.argv[1] == "collect":
+        changed = pr is not None and collect(run_id, attempt, head, Path(sys.argv[2]))
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as out:
-            print(f"eligible={'true' if pr else 'false'}", file=out)
+            print(f"changed={'true' if changed else 'false'}", file=out)
         return
     if sys.argv[1] != "publish":
         raise ValueError("Unknown operation")
