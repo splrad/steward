@@ -29,3 +29,5 @@ GitHub 在 PR 有合并冲突时不会启动 `pull_request` 工作流。补验�
 仓库在 `config/governance/controller-update-consumers.json` 登记。单仓回退通过受审配置中的 `rollbackSha` 指定已发布、支持该入口的完整提交；删除该字段后，新任务恢复跟随中央。既有周期保留原 SHA。产品构建命令、交付文件和本地工作流的修改照常走产品 PR，Copier 模板仍由产品仓审阅后采用。
 
 原生 Run 的证据产物含来源、规则前后状态和模板计划，不含令牌。故障恢复使用原 Run 重跑；旧 main 的运行只记录过期结果。每日补扫会重新查询当前 main 的原生验证结果。历史 SQL 保留在 [runtime](../packages/runtime/history/README.md)，不参与新入口的授权。
+
+控制器晋级后的 Worker 构建、生产比对、切流与应急操作见 [Worker 发布说明](../workers/steward/README.md)。作业跳过和失败重跑后的判定见[中央维护恢复](maintenance.md)。
