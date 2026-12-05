@@ -1,3 +1,4 @@
+import { GITHUB_API_VERSION } from '../../github/src/api-version.js';
 import { channelFiles, type DeliveryUnit } from '../../core/src/delivery-config.js';
 import { defaultBuildWorkflow } from '../../core/src/release-workflow.js';
 import { releaseBodyMatches } from './release-body.js';
@@ -30,7 +31,9 @@ export async function nativeGhCommand(args: readonly string[], token: string | u
   const home = await mkdtemp(join(tmpdir(), 'steward-gh-'));
   try {
     const env = isolatedGitHubEnvironment(process.env, home, token);
-    return (await promisify(execFile)('gh', [...args], {
+    const command = args[0] === 'api' && !args.includes('graphql')
+      ? ['api', '-H', `X-GitHub-Api-Version: ${GITHUB_API_VERSION}`, ...args.slice(1)] : [...args];
+    return (await promisify(execFile)('gh', command, {
       encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env,
     })).stdout;
   } finally { await rm(home, { recursive: true, force: true }); }

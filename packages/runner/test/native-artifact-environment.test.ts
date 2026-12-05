@@ -1,3 +1,4 @@
+import apiVersion from '../../../config/github-api.json' with {type:'json'};
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -28,6 +29,7 @@ it('uses only the selected token on the native API and no credentials on storage
       expect(init.redirect).toBe('error');expect(init.headers).toBeUndefined();return new Response(archive);
     }
     const headers=new Headers(init.headers);
+    expect(headers.get('x-github-api-version')).toBe(apiVersion.version);
     expect(headers.get('authorization')).toBe('Bearer fixture-target');
     expect([...headers.values()]).not.toContain('sentinel-parent');
     if(String(url)===api+'/zip') {
