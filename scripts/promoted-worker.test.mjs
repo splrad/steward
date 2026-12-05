@@ -20,7 +20,9 @@ function fixture() {
   const versions = new Map([[oldId,old]]);
   const deploy = id => ({id:crypto.randomUUID(),versions:[{version_id:id,percentage:100}]});
   const state = {current:deploy(oldId),writes:[],healthy:true};
+  const history=[state.current];
   const io = {
+    recent:async()=>history,
     latest:async()=>state.current,
     version:async id=>structuredClone(versions.get(id)),
     checkSource:async()=>{}, wait:async()=>{},
@@ -35,7 +37,9 @@ function fixture() {
     activate:async id=>{
       state.writes.push(id);
       if (id === nextId) versions.get(id).migration_tag='do-v1';
-      return state.current=deploy(id);
+      state.current=deploy(id);
+      history.unshift(state.current);
+      return state.current;
     },
   };
   return {io,build,state,old,versions,deploy};
@@ -125,4 +129,22 @@ test('recovers a lost switch response across stale reads and restores an unhealt
   await assert.rejects(releaseWorker(io,build,source),/restored/);
   assert.deepEqual(state.writes,['upload',nextId,oldId]);
   assert.equal(state.current.versions[0].version_id,oldId);
+});
+
+test('applies explicit build limits and preserves production defaults when omitted',async()=>{
+  const {io,build,old,versions}=fixture();
+  old.modules=build.modules;
+  build.metadata.limits={cpu_ms:40};
+  assert.equal((await releaseWorker(io,build,source,true)).status,'changed');
+  assert.equal((await releaseWorker(io,build,source)).status,'deployed');
+  assert.deepEqual(versions.get(nextId).limits,{cpu_ms:40});
+  assert.equal(versions.get(nextId).usage_model,old.usage_model);
+});
+
+test('reports an intervening external deployment and avoids an obsolete rollback',async()=>{
+  const {io,build,state,deploy}=fixture();
+  const history=io.recent;
+  io.recent=async()=>[(await history())[0],deploy(oldId)];
+  await assert.rejects(releaseWorker(io,build,source),/deployment history/);
+  assert.deepEqual(state.writes,['upload',nextId]);
 });

@@ -13,6 +13,8 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const shaPattern = /^[a-f0-9]{40}$/;
 const runtimeKeys = ['compatibility_date', 'compatibility_flags', 'migration_tag', 'limits', 'usage_model'];
 const runtime = version => Object.fromEntries(runtimeKeys.filter(key => version[key] != null).map(key => [key, version[key]]));
+// Four observations with 8s read timeouts bound verification and leave time for recovery.
+const lastObservation = 3;
 const bindings = version => [...version.bindings].sort((a,b) => a.name.localeCompare(b.name));
 
 export async function readBundle(bytes) {
@@ -55,7 +57,7 @@ async function activate(io, versionId, previousId) {
         if (onlyVersion(observed) === versionId) return observed;
         throw error;
       }
-      if (attempt === 11) throw error;
+      if (attempt === lastObservation) throw error;
       await io.wait(5000);
     }
   }
@@ -64,10 +66,10 @@ async function activate(io, versionId, previousId) {
 async function confirm(io, deployment, version, previousId) {
   for (let attempt = 0; ; attempt++) {
     const current = await io.latest();
-    if (current.id === previousId && attempt < 11) { await io.wait(5000); continue; }
+    if (current.id === previousId && attempt < lastObservation) { await io.wait(5000); continue; }
     assert.equal(current.id, deployment.id, 'Production deployment changed during verification');
     try { checkHealth(await io.health(), version); break; }
-    catch (error) { if (attempt === 11) throw error; await io.wait(5000); }
+    catch (error) { if (attempt === lastObservation) throw error; await io.wait(5000); }
   }
   const current = await io.latest();
   assert.equal(current.id, deployment.id);
@@ -86,6 +88,9 @@ export async function releaseWorker(io, build, source, observeOnly = false) {
   assert.equal(old.migration_tag, build.migrationTag, 'Production Durable Object migration tag differs from the promoted config');
   const targetRuntime = {...runtime(old), compatibility_date:build.metadata.compatibility_date,
     compatibility_flags:build.metadata.compatibility_flags ?? []};
+  for (const key of ['limits','usage_model']) {
+    if (Object.hasOwn(build.metadata,key)) targetRuntime[key] = build.metadata[key];
+  }
   // Resource identities are fixed. Plain-text defaults can be overridden in the production environment.
   for (const expected of build.metadata.bindings) {
     const actual = old.bindings.find(binding => binding.name === expected.name);
@@ -122,6 +127,15 @@ export async function releaseWorker(io, build, source, observeOnly = false) {
   await io.checkSource();
   assert.equal((await io.latest()).id, previous.id, 'Production moved before rollout');
   const switched = await activate(io, next.id, previous.id);
+  // An operator can deploy outside the workflow concurrency group. Never restore an
+  // obsolete predecessor or declare success across an intervening deployment.
+  for (let attempt = 0; ; attempt++) {
+    const history = await io.recent();
+    if (history[0]?.id === previous.id && attempt < lastObservation) { await io.wait(5000); continue; }
+    assert.ok(history[0]?.id === switched.id && history[1]?.id === previous.id,
+      'Unexpected deployment history after traffic switch; inspect production allocation');
+    break;
+  }
   try {
     assert.equal(onlyVersion(switched), next.id);
     await confirm(io, switched, next, previous.id);
@@ -146,7 +160,7 @@ export function productionIO(account, token, source, gitToken) {
   assert.ok(token, 'Cloudflare deployment credential missing');
   const root = 'https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/';
   async function json(url, options={}) {
-    const response = await fetch(url, {...options, redirect:'error', signal:AbortSignal.timeout(30000)});
+    const response = await fetch(url, {...options, redirect:'error', signal:AbortSignal.timeout(options.method === 'POST' ? 30000 : 8000)});
     if (!response.ok) {
       const codes = url.startsWith(root) ? (await response.json().catch(()=>({}))).errors?.map(e=>e.code) : [];
       throw new Error('HTTP '+response.status+' '+new URL(url).pathname+' '+(codes ?? []).join(','));
@@ -168,6 +182,7 @@ export function productionIO(account, token, source, gitToken) {
       assert.equal(ref.object.sha, source, 'Controller has been superseded');
     },
     latest:async()=> (await cf(deployments+'?per_page=1')).deployments[0],
+    recent:async()=> (await cf(deployments+'?per_page=2')).deployments,
     version:id=>cf(versions+'/'+id+'?include=modules'), upload:data=>cf(versions,data),
     async activate(id) {
       const receipt=await cf(deployments,{strategy:'percentage',versions:[{version_id:id,percentage:100}],

@@ -157,7 +157,7 @@ jobs:
     needs: [worker-build, worker-observe]
     if: needs.worker-observe.outputs.changed == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     concurrency:
       group: steward-production-worker-release
       cancel-in-progress: false
