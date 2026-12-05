@@ -44,7 +44,7 @@ jobs:
           path: target
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         env:
           MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/policy/mise.toml
           MISE_LOCKED_VERIFY_PROVENANCE: '1'
@@ -163,7 +163,7 @@ jobs:
           path: target
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         env:
           MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/policy/mise.toml
           MISE_LOCKED_VERIFY_PROVENANCE: '1'
@@ -245,7 +245,7 @@ jobs:
           path: target
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         if: startsWith(needs.scope.outputs.dependency-mode, 'private-')
         env:
           MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/policy/mise.toml
@@ -327,7 +327,7 @@ jobs:
       - name: Install the proposed settings sync toolchain without a cache
         id: settings-mise
         if: steps.private-scan.outputs.runtime != ''
-        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         env:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
@@ -378,7 +378,7 @@ jobs:
           path: target
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         env:
           MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/policy/mise.toml
           MISE_LOCKED_VERIFY_PROVENANCE: '1'
@@ -434,7 +434,7 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: policy
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         env:
           MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/policy/mise.toml
           MISE_LOCKED_VERIFY_PROVENANCE: '1'
