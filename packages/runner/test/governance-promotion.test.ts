@@ -336,7 +336,7 @@ it('wires trusted native validation and serialized promotion without upstream ar
   }
   const promote=YAML.parse(await readFile('.github/workflows/governance-promotion.yml','utf8')),bootstrap=YAML.parse(await readFile('.github/workflows/sync-managed.yml','utf8'));
   expect(promote.on.workflow_run).toEqual({workflows:['SPLRAD Steward / Native Validation'],types:['completed'],branches:['main']});
-  expect(promote.on.schedule).toEqual([{cron:'37 1 * * *'}]);expect(promote.jobs.promote.concurrency).toEqual(bootstrap.jobs.bootstrap.concurrency);
+  expect(promote.on.schedule).toEqual([{cron:'37 9 * * *',timezone:'Asia/Shanghai'}]);expect(promote.jobs.promote.concurrency).toEqual(bootstrap.jobs.bootstrap.concurrency);
   expect(JSON.stringify(promote)).not.toMatch(/actions\/cache/);
   const receivers = [];
   for (const [name, job] of Object.entries(promote.jobs) as [string, any][]) {

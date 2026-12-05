@@ -4,6 +4,7 @@ on:
     tags: ['controller-v*']
   schedule:
     - cron: '7,22,37,52 * * * *'
+      timezone: Asia/Shanghai
   workflow_dispatch:
 permissions: {}
 jobs:

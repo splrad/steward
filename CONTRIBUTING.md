@@ -4,6 +4,8 @@ SPLRAD Steward 是组织的共享自动化服务，不是通用的 GitHub 自动
 
 修改代码前，请阅读受影响的配置、Schema、工作流和测试。项目专用行为应保留在仓库配置中，不要在中央工作流中加入临时判断。
 
+组织定时任务和面向维护者的时间说明统一使用北京时间（UTC+8）。配置支持 IANA 时区时，显式填写 `Asia/Shanghai`。
+
 ## 本地环境与检查
 
 Steward 使用 `mise.toml`、`mise.lock` 及 `.mise/locks/` 统一管理 Node.js、npm 和验证工具。

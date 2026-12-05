@@ -10,7 +10,7 @@
     "enabled": true
   },
   "ignoreScripts": true,
-  "timezone": "Asia/Bangkok",
+  "timezone": "Asia/Shanghai",
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
   "rangeStrategy": "pin",
