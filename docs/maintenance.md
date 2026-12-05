@@ -14,7 +14,9 @@ App 安装可见性不等于发行参与资格。协调器按准确默认分支�
 | --- | --- |
 | sync-managed.yml | bootstrap、templates |
 | quality-language-summary.yml | quality-summary |
-| governance-promotion.yml | promote |
+| governance-promotion.yml | promote、worker-build、worker-observe、worker-production |
+
+晋级维护按同一个 Run 计算恢复额度。现行版本要求四项作业都有原生记录。只出现 `promote` 时，恢复程序会读取该次 Run 提交中的工作流，确认当时仅定义这一项作业后才按旧流程判定。首次成功执行中，晋级条件未满足可跳过后续三项；构建与线上一致可跳过发布。若业务作业曾失败，重跑后发布仍为 `skipped`，维护结果为 `UNKNOWN`。此时核对原 Run 和生产部署记录，确认线上版本及流量。
 
 私有 `splrad/steward-settings` 使用官方 full-sync，由受审配置变更、治理事件和明确的人工触发推进；已启用 APPLY 且后续同步成功时可补齐暂时差异，NOP 仅报告差异，不承诺精确恢复时限。settings 不接入中央逐 Run 自动维护，已有历史证据只读保留；失败由已订阅的授权维护者接收原生通知，持续错误或紧急恢复使用原生 Re-run failed jobs，配置修复通过受审提交触发新的 full-sync。
 
