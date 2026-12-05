@@ -15,7 +15,7 @@
     "test:quality-language": "node scripts/steward-tests.mjs --quality-language",
     "test:configuration": "node --test scripts/test/configuration-authority.test.mjs scripts/test/repository-registration.test.mjs scripts/test/security-policy.test.mjs",
     "test:bounded-release": "node --test scripts/test/bounded-release-entry.test.mjs scripts/test/release-cycle-event.test.mjs scripts/test/official-candidate-event.test.mjs scripts/test/official-release.test.mjs scripts/test/release-pause-policy.test.mjs",
-    "test:controller-source": "node --test scripts/controller-source.test.mjs scripts/validator-revalidation.test.mjs scripts/controller-pin-policy.test.mjs scripts/controller-version.test.mjs",
+    "test:controller-source": "node --test scripts/controller-source.test.mjs scripts/validator-revalidation.test.mjs scripts/controller-pin-policy.test.mjs scripts/controller-version.test.mjs scripts/promoted-worker.test.mjs",
     "test:pages": "node --test scripts/test/select-pages-source.test.mjs scripts/test/pages-wiring.test.mjs scripts/test/pages-completion-native.test.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.runtime.json --noEmit && node scripts/verify-source-boundaries.mjs",
     "verify:config": "node scripts/verify-config.mjs",

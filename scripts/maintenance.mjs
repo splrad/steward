@@ -95,7 +95,18 @@ async function prepareMaintenanceRun({reader,workflow,definition,branch,runId,st
     headSha:run.head_sha,headBranch:branch,event:run.event,createdAt:utc(run.created_at),runAttempt:run.run_attempt,conclusion:run.conclusion,
     jobs,observedAt:new Date(now()).toISOString(),requests:prior?.requests??[]})),repositoryId,`maintenance/${runId}.json`);
   if(prior)assertMaintenanceProgress(prior,record);
-  const disposition=maintenanceDisposition(record);
+  let verifiedLegacyPromotion=false;
+  if(record.workflowFile==='governance-promotion.yml'&&jobs.every(job=>job.key==='promote')) {
+    // Job pagination alone cannot distinguish an incomplete response from the old one-job workflow.
+    const file=await atStep('read-source-workflow',()=>reader.json(`contents/${workflow.path}?ref=${record.headSha}`));
+    check(file.type==='file'&&file.path===workflow.path&&file.encoding==='base64'&&typeof file.content==='string','WORKFLOW_FILE');
+    const bytes=Buffer.from(file.content,'base64');
+    check(bytes.length===file.size&&createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')===file.sha,'WORKFLOW_BLOB');
+    const sourceWorkflow=YAML.parse(bytes.toString('utf8'));
+    verifiedLegacyPromotion=same(Object.keys(sourceWorkflow?.jobs??{}),['promote'])
+      &&sourceWorkflow.jobs.promote.name===definition.names.promote;
+  }
+  const disposition=maintenanceDisposition(record,verifiedLegacyPromotion);
   // A health-only failure neither creates a maintenance failure record nor consumes a recovery request.
   if(disposition==='SATISFIED'&&!prior)return {status:'SATISFIED'};
   if(!prior&&disposition==='UNKNOWN')return {status:'UNKNOWN',stage:'evaluate-jobs',reason:'INCOMPLETE_EVIDENCE'};

@@ -1,4 +1,5 @@
 import {expect,it} from 'vitest';
+import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 import {NativeEvidenceReader} from '../src/native-release-evidence.js';
@@ -35,6 +36,11 @@ async function fixture(file='quality-language-summary.yml') {
       const rows=structuredClone(slice);for(const j of rows)j.steps?.forEach((s:any,i:number)=>Object.assign(s,{number:i+1,started_at:s.started_at??null,completed_at:s.completed_at??null}));
       return response({total_count:f.jobs.length,jobs:rows},200,headers);
     }
+    if(path==='/repos/splrad/steward/contents/'+workflow.path+'?ref='+S && f.workflowText) {
+      const bytes=Buffer.from(f.workflowText);
+      return response({type:'file',path:workflow.path,encoding:'base64',content:bytes.toString('base64'),size:bytes.length,
+        sha:createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')});
+    }
     throw Error('unregistered GET '+path);
   }};
   f.store={load:async(id:number)=>structuredClone(f.records.get(id)??null),save:async(value:any,expected:any)=>{
@@ -47,6 +53,40 @@ async function fixture(file='quality-language-summary.yml') {
 it.each(['sync-managed.yml','quality-language-summary.yml','governance-promotion.yml'])('recovers only the exact failed native Run for fixed %s',async file=>{
   const f=await fixture(file);expect(await f.execute()).toEqual({status:'ACCEPTED'});expect(f.posts()).toHaveLength(1);
   expect(f.records.get(12).requests).toHaveLength(1);expect(f.records.get(12).requests[0].responseStatus).toBe(201);
+});
+it.each([
+  [['success'], 'UNKNOWN'],
+  [['success','skipped','skipped','skipped'], 'SATISFIED'],
+  [['success','success','success','skipped'], 'SATISFIED'],
+  [['success','success','success','success'], 'SATISFIED'],
+  [['success','success','skipped','success'], 'UNKNOWN'],
+  [['success','success'], 'UNKNOWN'],
+])('classifies promotion job outcomes %j', async (outcomes, expected)=>{
+  const f=await fixture('governance-promotion.yml');
+  await f.execute();
+  const record=f.records.get(12);
+  record.conclusion='success';
+  record.jobs=record.jobs.slice(0,outcomes.length).map((j:any,i:number)=>({...j,conclusion:outcomes[i]}));
+  expect(maintenanceDisposition(record)).toBe(expected);
+});
+it.each([true,false])('checks the exact workflow revision for a promotion-only projection (legacy=%s)',async legacy=>{
+  const f=await fixture('governance-promotion.yml');
+  f.jobs=f.jobs.filter((j:any)=>j.name===f.definition.names.promote);
+  f.jobs[0].conclusion='success';f.run.conclusion='success';
+  f.workflowText='jobs:\n  promote:\n    name: Promote reviewed governance\n'+(legacy?'':'  worker-build: {}\n');
+  expect((await f.execute()).status).toBe(legacy?'SATISFIED':'UNKNOWN');
+  expect(f.posts()).toHaveLength(0);
+});
+it('keeps a skipped deployment unknown after recovery of a failed observation',async()=>{
+  const f=await fixture('governance-promotion.yml');await f.execute();
+  const record=f.records.get(12);
+  record.conclusion='success';record.runAttempt=2;
+  for(const j of record.jobs)j.conclusion=j.key==='worker-observe'?'failure':j.key==='worker-production'?'skipped':'success';
+  const observe=record.jobs.find((j:any)=>j.key==='worker-observe');
+  record.jobs.push({...observe,attempt:2,id:10,conclusion:'success'});
+  expect(maintenanceDisposition(record)).toBe('UNKNOWN');
+  record.jobs.push({...record.jobs.find((j:any)=>j.key==='worker-production'),attempt:2,id:11,conclusion:'success'});
+  expect(maintenanceDisposition(record)).toBe('SATISFIED');
 });
 it('ignores historical registration runs during native recovery',async()=>{
   const f=await fixture('sync-managed.yml');
