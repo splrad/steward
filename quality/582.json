@@ -50,17 +50,45 @@
         ]
       },
       "configVersion": "quality-native-comments-v1",
-      "result": null,
+      "result": {
+        "sourceCommentId": "review-comment:4812349830",
+        "sourceCommit": "105253396935a2be607b25c1033fdb4df8036153",
+        "sourceUrl": "https://github.com/splrad/steward/pull/582#discussion_r4812349830",
+        "severity": "原文未说明",
+        "originalIdentifiers": [
+          "<code>return</code>",
+          "<code>super().cleanup()</code>",
+          "<code>break</code>",
+          "<code>cleanup</code>",
+          "<code>None</code>",
+          "<code>tools/template/fixture_tempdir.py</code>",
+          "<code>FixtureTemporaryDirectory.cleanup</code>",
+          "<code>return super().cleanup()</code>",
+          "retry/raise",
+          "explicit/implicit",
+          "tools/template/fixture_tempdir.py"
+        ],
+        "segmentIndex": 0,
+        "problemZh": "`FixtureTemporaryDirectory.cleanup` 混用了显式返回和执行到函数末尾时的隐式返回，触发了 CodeQL 告警。",
+        "impactZh": "隐式返回始终返回 `None`，混用两种返回方式可能意味着代码存在错误。",
+        "suggestionZh": "让所有代码路径采用一致的返回方式：要么显式返回相同的值，要么在没有有意义的返回值时统一采用隐式返回。具体来说，在 `tools/template/fixture_tempdir.py` 的 `FixtureTemporaryDirectory.cleanup` 中，将 `return super().cleanup()` 改为先调用 `super().cleanup()`，成功后用 `break` 退出重试循环。这样 `cleanup` 仍返回 `None`，重试和抛出异常的逻辑得以保留，并消除 CodeQL 告警。无需新增导入、方法或其他定义。"
+      },
       "attempts": [
         {
           "startedAt": "2026-12-05T17:45:24.822Z",
-          "status": "UNKNOWN",
-          "model": null,
-          "usage": null
+          "status": "COMPLETE",
+          "model": "gpt-6.2-sol",
+          "usage": {
+            "input_tokens": 12521,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 416,
+            "reasoning_output_tokens": 0
+          }
         }
       ],
-      "nextCheckAt": "2026-12-05T17:46:24.822Z",
-      "errorCode": "RESPONSE_UNKNOWN"
+      "nextCheckAt": null,
+      "errorCode": null
     }
   },
   "cursor": 0
