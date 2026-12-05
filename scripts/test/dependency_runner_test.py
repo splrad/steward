@@ -78,9 +78,30 @@ class DependencyRunnerTest(unittest.TestCase):
             "head_branch": self.pr["head"]["ref"],
             "pull_requests": [self.pr],
         }
-        with patch.object(runner, "github", return_value=run):
+        run["node_id"] = "WFR_81"
+        file = {
+            "path": runner.SOURCE_WORKFLOW,
+            "repositoryFileUrl": f"https://github.com/{runner.REPO}/blob/{HEAD}/{runner.SOURCE_WORKFLOW}",
+        }
+        actual = {"data": {"node": {"id": "WFR_81", "file": file}}}
+
+        def read(endpoint, **kwargs):
+            if endpoint == "graphql":
+                self.assertEqual(kwargs["payload"]["variables"], {"id": "WFR_81"})
+                return actual
+            return run
+
+        with patch.object(runner, "github", side_effect=read):
             self.assertTrue(runner.source_run(self.pr, 81, 2))
             self.assertFalse(runner.source_run(self.pr, 81, 1))
+            expected = file["repositoryFileUrl"]
+            for wrong in [
+                expected.replace(HEAD, "f" * 40),
+                expected.replace("splrad/steward", "other/repo"),
+            ]:
+                file["repositoryFileUrl"] = wrong
+                self.assertFalse(runner.source_run(self.pr, 81, 2))
+            file["repositoryFileUrl"] = expected
             run["pull_requests"] = []
             self.assertFalse(runner.source_run(self.pr, 81, 2))
 

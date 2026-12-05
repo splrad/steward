@@ -14,6 +14,7 @@ from pathlib import Path
 REPO = "splrad/steward"
 REPO_ID = 1296724484
 BUNDLE = "packages/runner/dist/index.js"
+SOURCE_WORKFLOW = ".github/workflows/steward-source.yml"
 MANIFESTS = {
     directory + name
     for directory in ("", "workers/steward/", "tools/quality-language/")
@@ -93,11 +94,11 @@ def source_run(pr, run_id, attempt):
     )
     if not (bound if links else title[2] == pr["base"]["sha"]):
         return False
-    return (
+    if not (
         run["id"] == run_id
         and run["run_attempt"] == attempt
         and run["workflow_id"] == 424176722
-        and run["path"] == ".github/workflows/steward-source.yml"
+        and run["path"] == SOURCE_WORKFLOW
         and run["event"] == "pull_request"
         and run["status"] == "completed"
         and run["conclusion"] == "failure"
@@ -105,6 +106,17 @@ def source_run(pr, run_id, attempt):
         and run["head_repository"]["id"] == REPO_ID
         and run["head_branch"] == pr["head"]["ref"]
         and run["head_sha"] == pr["head"]["sha"]
+    ):
+        return False
+    query = "query($id:ID!){node(id:$id){... on WorkflowRun{id file{path repositoryFileUrl}}}}"
+    node = github(
+        "graphql", payload={"query": query, "variables": {"id": run["node_id"]}}
+    )["data"]["node"]
+    expected = f"https://github.com/{REPO}/blob/{pr['head']['sha']}/{SOURCE_WORKFLOW}"
+    return (
+        node is not None
+        and node.get("id") == run["node_id"]
+        and node.get("file") == {"path": SOURCE_WORKFLOW, "repositoryFileUrl": expected}
     )
 
 
