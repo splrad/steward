@@ -13,6 +13,8 @@ permissions:
 jobs:
   promote:
     if: github.repository == 'splrad/steward' && github.repository_id == '1296724484' && github.ref == 'refs/heads/main' && vars.STEWARD_GOVERNANCE_PROMOTION == 'true' && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.repository.id == 1296724484 && github.event.workflow_run.head_repository.id == 1296724484))
+    outputs:
+      eligible: ${{ steps.source.outputs.eligible }}
     name: Promote reviewed governance
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -74,3 +76,115 @@ jobs:
             promotion-evidence/template-plan.json
           if-no-files-found: error
           retention-days: 90
+  worker-build:
+    name: Build promoted Worker
+    needs: promote
+    if: needs.promote.outputs.eligible == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      migration: ${{ steps.build.outputs.migration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
+          MISE_SAFE: '1'
+          MISE_NODE_COMPILE: 'false'
+        with:
+          version: 2026.12.3
+          install_args: --locked node npm:npm
+          cache: false
+          env: false
+          persist_github_token: false
+      - id: build
+        name: Build the Worker upload from the promoted checkout
+        working-directory: workers/steward
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/wrangler/bin/wrangler.js deploy --dry-run --outfile "$RUNNER_TEMP/worker.multipart"
+          python -c 'import tomllib; print("migration=" + tomllib.load(open("wrangler.toml", "rb"))["migrations"][-1]["tag"])' >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: promoted-worker-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/worker.multipart
+          if-no-files-found: error
+          retention-days: 7
+  worker-observe:
+    name: Compare promoted build with production
+    needs: worker-build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    environment:
+      name: steward-production-observer
+      deployment: false
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.compare.outputs.changed }}
+      account: ${{ steps.compare.outputs.account }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.worker-build.outputs.artifact }}
+          path: ${{ runner.temp }}/promoted-worker
+          merge-multiple: true
+          digest-mismatch: error
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STEWARD_WORKER_MIGRATION_TAG: ${{ needs.worker-build.outputs.migration }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_READ_TOKEN }}
+          STEWARD_CONTROLLER_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          node scripts/promoted-worker.mjs "$RUNNER_TEMP/promoted-worker/worker.multipart" --observe | tee -a "$GITHUB_STEP_SUMMARY"
+  worker-production:
+    name: Deploy and verify promoted Worker
+    needs: [worker-build, worker-observe]
+    if: needs.worker-observe.outputs.changed == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    concurrency:
+      group: steward-production-worker-release
+      cancel-in-progress: false
+      queue: max
+    environment:
+      name: steward-automation
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.worker-build.outputs.artifact }}
+          path: ${{ runner.temp }}/promoted-worker
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Compare serving modules, deploy changes and verify production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ needs.worker-observe.outputs.account }}
+          STEWARD_WORKER_MIGRATION_TAG: ${{ needs.worker-build.outputs.migration }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKER_DEPLOY_TOKEN }}
+          STEWARD_CONTROLLER_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          node scripts/promoted-worker.mjs "$RUNNER_TEMP/promoted-worker/worker.multipart" | tee -a "$GITHUB_STEP_SUMMARY"
