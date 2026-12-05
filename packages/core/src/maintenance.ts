@@ -12,7 +12,7 @@ export function maintenanceJobKeys(file: MaintenanceWorkflow): readonly string[]
     // Retain historical health-only attempts when reading an older dependency Run.
     case 'update-dependencies.yml': return ['targets','update','automation-health'];
     case 'quality-language-summary.yml': return ['quality-summary'];
-    case 'governance-promotion.yml': return ['promote'];
+    case 'governance-promotion.yml': return ['promote','worker-build','worker-observe','worker-production'];
   }
 }
 export interface MaintenanceJob {
@@ -63,8 +63,21 @@ export function maintenanceDisposition(record:MaintenanceRecord):'FAILED'|'SATIS
   const latest=new Map<string,MaintenanceJob>();
   for(const j of record.jobs) {const key=JSON.stringify([j.key,j.matrixIndex]);if(!latest.has(key)||latest.get(key)!.attempt<j.attempt)latest.set(key,j);}
   const business=[...latest.values()].filter(j=>j.key!=='automation-health');
-  if(maintenanceJobKeys(record.workflowFile).filter(key=>key!=='automation-health').some(key=>!business.some(j=>j.key===key)))return 'UNKNOWN';
   const failures=new Set(record.jobs.filter(j=>j.key!=='automation-health'&&maintenanceFailed(j.conclusion)).map(j=>j.attempt));
+  const promotion=record.workflowFile==='governance-promotion.yml';
+  const expected=maintenanceJobKeys(record.workflowFile).filter(key=>key!=='automation-health');
+  // Older promotions have exactly one job. New definitions always report conditional jobs, including skips.
+  const historical=promotion&&business.length===1&&business[0]?.key==='promote';
+  if(!historical&&expected.some(key=>!business.some(j=>j.key===key)))return 'UNKNOWN';
+  if(promotion && record.conclusion==='success') {
+    const outcomes=expected.map(key=>business.find(job=>job.key===key)?.conclusion);
+    if(outcomes[0]!=='success')return 'UNKNOWN';
+    if(historical)return 'SATISFIED';
+    const [,build,observe,deploy]=outcomes;
+    if(build==='skipped'&&observe==='skipped'&&deploy==='skipped')return 'SATISFIED';
+    if(build==='success'&&observe==='success'&&['success','skipped'].includes(deploy!))return 'SATISFIED';
+    return 'UNKNOWN';
+  }
   if(record.workflowFile==='update-dependencies.yml') {
     const targets=business.filter(j=>j.key==='targets'),updates=business.filter(j=>j.key==='update');
     if(targets.length!==1)return 'UNKNOWN';

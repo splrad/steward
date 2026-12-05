@@ -45,6 +45,22 @@ function checkHealth(health, version) {
     'Production health does not match the selected Worker version');
 }
 
+async function activate(io, versionId, previousId) {
+  try { return await io.activate(versionId); }
+  catch (error) {
+    // The POST may have succeeded before its response was lost.
+    for (let attempt = 0; ; attempt++) {
+      const observed = await io.latest();
+      if (observed.id !== previousId) {
+        if (onlyVersion(observed) === versionId) return observed;
+        throw error;
+      }
+      if (attempt === 11) throw error;
+      await io.wait(5000);
+    }
+  }
+}
+
 async function confirm(io, deployment, version, previousId) {
   for (let attempt = 0; ; attempt++) {
     const current = await io.latest();
@@ -105,14 +121,7 @@ export async function releaseWorker(io, build, source, observeOnly = false) {
     'Uploaded version changed production settings');
   await io.checkSource();
   assert.equal((await io.latest()).id, previous.id, 'Production moved before rollout');
-  // An interrupted POST can have succeeded. Read the allocation before deciding how to recover.
-  let switched;
-  try { switched = await io.activate(next.id); }
-  catch (error) {
-    const observed = await io.latest();
-    if (onlyVersion(observed) !== next.id) throw error;
-    switched = observed;
-  }
+  const switched = await activate(io, next.id, previous.id);
   try {
     assert.equal(onlyVersion(switched), next.id);
     await confirm(io, switched, next, previous.id);
@@ -123,7 +132,7 @@ export async function releaseWorker(io, build, source, observeOnly = false) {
   } catch (error) {
     const current = await io.latest();
     if (current.id === switched.id && onlyVersion(current) === next.id) {
-      const rollback = await io.activate(oldId);
+      const rollback = await activate(io, oldId, switched.id);
       await confirm(io, rollback, old, switched.id);
       throw new Error('Worker rollout failed; restored '+oldId, {cause:error});
     }

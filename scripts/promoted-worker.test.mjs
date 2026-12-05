@@ -110,3 +110,19 @@ test('stops a schema migration before uploading a version',async()=>{
   await assert.rejects(releaseWorker(io,build,source),/migration tag/);
   assert.deepEqual(state.writes,[]);
 });
+
+test('recovers a lost switch response across stale reads and restores an unhealthy rollout',async()=>{
+  const {io,build,state}=fixture();
+  state.healthy=false;
+  const write=io.activate;
+  io.activate=async id=>{
+    const previous=state.current;
+    await write(id);
+    let staleReads=2;
+    io.latest=async()=>staleReads-- > 0 ? previous : state.current;
+    throw Error('lost acknowledgement');
+  };
+  await assert.rejects(releaseWorker(io,build,source),/restored/);
+  assert.deepEqual(state.writes,['upload',nextId,oldId]);
+  assert.equal(state.current.versions[0].version_id,oldId);
+});

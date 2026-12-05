@@ -48,6 +48,21 @@ it.each(['sync-managed.yml','quality-language-summary.yml','governance-promotion
   const f=await fixture(file);expect(await f.execute()).toEqual({status:'ACCEPTED'});expect(f.posts()).toHaveLength(1);
   expect(f.records.get(12).requests).toHaveLength(1);expect(f.records.get(12).requests[0].responseStatus).toBe(201);
 });
+it.each([
+  [['success'], 'SATISFIED'],
+  [['success','skipped','skipped','skipped'], 'SATISFIED'],
+  [['success','success','success','skipped'], 'SATISFIED'],
+  [['success','success','success','success'], 'SATISFIED'],
+  [['success','success','skipped','success'], 'UNKNOWN'],
+  [['success','success'], 'UNKNOWN'],
+])('classifies promotion job outcomes %j', async (outcomes, expected)=>{
+  const f=await fixture('governance-promotion.yml');
+  await f.execute();
+  const record=f.records.get(12);
+  record.conclusion='success';
+  record.jobs=record.jobs.slice(0,outcomes.length).map((j:any,i:number)=>({...j,conclusion:outcomes[i]}));
+  expect(maintenanceDisposition(record)).toBe(expected);
+});
 it('ignores historical registration runs during native recovery',async()=>{
   const f=await fixture('sync-managed.yml');
   f.run.display_title='SPLRAD Steward / Repository Registration';
