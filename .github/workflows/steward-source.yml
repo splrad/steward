@@ -234,10 +234,11 @@ jobs:
         shell: bash
         run: |
           python scripts/test/steward_ci_lock_test.py
+          python scripts/test/dependency_runner_test.py
+          npm run verify:dist
           npm test
           npm run typecheck
           npm run verify:config -- --toolchain-root "$GITHUB_WORKSPACE/policy"
-          npm run verify:dist
       - name: Test template promotion with native Git
         working-directory: target
         run: uv run --project tools/template --frozen python tools/template/test_promotion.py

@@ -31,7 +31,18 @@
       "templates/repository/.github/workflows/pr-title.yml.jinja"
     ]
   },
+  "mise": {
+    "updateNotScheduled": false,
+    "lockFileMaintenance": {
+      "schedule": ["* 0-3 * * 0"]
+    }
+  },
   "packageRules": [
+    {
+      "matchManagers": ["mise"],
+      "matchUpdateTypes": ["major", "minor", "patch", "digest", "pin", "bump", "rollback", "replacement"],
+      "schedule": ["* * * * 1-6"]
+    },
     {
       "matchUpdateTypes": [
         "major"

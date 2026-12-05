@@ -36,7 +36,11 @@ test('the shipped App bundle mints and revokes only the target repository revali
     assert.fail(path);
   });
   assert.equal(await app.forRepository(repo.id,async token=>token,'validator-revalidation'),'fixture-validator');
-  assert.deepEqual(scopes,[{repository_ids:[repo.id],permissions:{metadata:'read',pull_requests:'write',actions:'read'}}]);
+  assert.equal(await app.forRepository(repo.id,async token=>token,'dependency-branch'),'fixture-validator');
+  assert.deepEqual(scopes,[
+    {repository_ids:[repo.id],permissions:{metadata:'read',pull_requests:'write',actions:'read'}},
+    {repository_ids:[repo.id],permissions:{metadata:'read',contents:'write',pull_requests:'write'}},
+  ]);
   assert.equal(requests.at(-1),'DELETE /installation/token');
 });
 
@@ -146,6 +150,70 @@ test('keeps dependency updates open across retries and validates the synchronize
     assert.equal(pulls[1].run.head,f.pr.head.sha);
     assert.equal(pulls[1].run.job,810);
     assert.equal(f.pr.state,'open');
+    assert.deepEqual(f.changes,[]);
+  }
+});
+
+test('refreshes only the bound bot branch and accepts the new native run after a lost response',async()=>{
+  for(const [id,prefix] of [[49699333,'dependabot/'],[29139614,'renovate/']]){
+    const f=fixture(),next='e'.repeat(40),writes=[];
+    f.pr.user={id};
+    f.pr.head.ref=prefix+'dependency-update';
+    f.runtime.now=1_000_000;
+    let message='update';
+    f.io.withBranchWriter=operation=>operation({
+      request:async(method,path)=>{
+        assert.equal(method,'GET');
+        assert.ok(path.endsWith('/commits/'+f.pr.head.sha));
+        return {status:200,value:{sha:f.pr.head.sha,commit:{message},author:{id:bot}}};
+      },
+      graphql:async(_query,{input})=>{
+        assert.deepEqual(input.branch,{repositoryNameWithOwner:repo.full_name,branchName:f.pr.head.ref});
+        assert.equal(input.expectedHeadOid,head);
+        assert.deepEqual(input.fileChanges,{});
+        writes.push(input);
+        message=input.message.headline;
+        f.pr.head.sha=next;
+        throw Error('lost write response');
+      },
+    });
+    await assert.rejects(f.run(),/PULLS_PENDING/);
+    await f.run();
+    f.runtime.now+=150_000;
+    await f.run();
+    assert.equal(writes.length,1);
+    f.addRun(88,validator,'completed','success');
+    assert.equal((await f.run()).pulls.at(-1).status,'success');
+    assert.deepEqual(f.changes,[]);
+  }
+});
+
+test('uses native base synchronization with the observed head for a behind bot PR',async()=>{
+  const f=fixture();
+  f.pr.user={id:49699333};
+  f.pr.head.ref='dependabot/npm';
+  f.pr.mergeable_state='behind';
+  const updates=[];
+  f.io.withBranchWriter=operation=>operation({request:async(method,url,body)=>{
+    updates.push({method,url,body});
+    return {status:202};
+  }});
+  assert.equal((await f.run()).pulls[0].reason,'synchronize');
+  await f.run();
+  assert.deepEqual(updates,[{method:'PUT',url:path+'/pulls/32/update-branch',body:{expected_head_sha:head}}]);
+  assert.deepEqual(f.changes,[]);
+});
+
+test('leaves a fork, draft, merge queue and an existing validator run alone',async()=>{
+  for(const kind of ['fork','draft','queue','run']){
+    const f=fixture();
+    f.pr.user={id:49699333};
+    f.pr.head.ref='dependabot/npm';
+    if(kind==='fork')f.pr.head.repo={...repo,id:45};
+    if(kind==='draft')f.pr.draft=true;
+    if(kind==='queue')f.runtime.mergeQueue=true;
+    if(kind==='run')f.addRun(91,validator,'in_progress',null);
+    await f.run();
     assert.deepEqual(f.changes,[]);
   }
 });

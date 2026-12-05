@@ -82,8 +82,14 @@ const exactPull=(pr,entry)=>pr.number===entry.number&&pr.base?.ref===entry.base&
 const ownedRelease=pr=>pr.user?.id===301115370&&typeof pr.head?.ref==='string'&&pr.head.repo?.id===pr.base?.repo?.id
   &&(pr.head.ref==='release-please--branches--'+pr.base.ref || pr.head.ref.startsWith('release-please--branches--'+pr.base.ref+'--components--'));
 
+function dependencyBranch(pr) {
+  const prefix=pr.user?.id===49699333?'dependabot/':pr.user?.id===29139614?'renovate/':null;
+  return prefix && pr.head.repo?.id===pr.base.repo.id && pr.head.ref!==pr.base.ref
+    && pr.head.ref!==pr.head.repo.default_branch && pr.head.ref.startsWith(prefix);
+}
+
 function revalidationWait(pr) {
-  if(dependencyBotIds.has(pr.user?.id))return 'dependency-managed';
+  if(dependencyBotIds.has(pr.user?.id)&&!dependencyBranch(pr))return 'dependency-managed';
   if(ownedRelease(pr))return 'release-managed';
   if(pr.draft)return 'draft';
   // GitHub does not schedule pull_request for a conflicted merge. A behind PR
@@ -225,10 +231,39 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
   if(run)return observeRun(run);
   if(entry.status==='in_progress')return record({kind:'validator-run-readback-pending'});
   const wait=revalidationWait(pr);
-  if(wait)return change('waiting',{reason:wait});
+  if(wait && !(wait==='base-behind' && dependencyBranch(pr)))return change('waiting',{reason:wait});
   if(entry.status==='reopened'||entry.reopenEvent)return record({kind:'validator-native-run-pending'});
   if(entry.notBefore>now())return record({kind:'validator-synchronize-run-pending'});
   if(await mergeManaged(io,pr))return change('waiting',{reason:'merge-management'});
+  if(dependencyBranch(pr)){
+    // Keep a bot PR open. Re-read its binding and any synchronize evidence before writing.
+    await guard();
+    const fresh=await observed();
+    if(fresh.state!=='open'||!exactPull(fresh,entry)||!dependencyBranch(fresh))return supersede(fresh);
+    check(effectiveValidator(await scope(io,entry.repo,entry.base))===state.validator,'PULL_PIN_MOVED');
+    const native=await matchingRun(io,fresh,state.validator);
+    if(native)return observeRun(native);
+    const reason=revalidationWait(fresh);
+    if(reason && reason!=='base-behind')return change('waiting',{reason});
+    if(await mergeManaged(io,fresh))return change('waiting',{reason:'merge-management'});
+    if(reason==='base-behind'){
+      const update=await io.withBranchWriter(writer=>writer.request('PUT',path+'/update-branch',{expected_head_sha:entry.head}));
+      check(update.status===202,'UPDATE_BRANCH',update.status);
+      return change('waiting',{reason:'synchronize',notBefore:now()+synchronizeGrace});
+    }
+    const headline='ci: refresh required validation '+state.validator;
+    await io.withBranchWriter(async writer=>{
+      // Read the tip itself so a lost mutation response or journal save cannot create a loop.
+      const tip=await get(writer,root+'/commits/'+entry.head);
+      check(tip.sha===entry.head,'DEPENDENCY_HEAD');
+      if(tip.commit.message===headline && tip.author?.id===actorId)return;
+      const input={branch:{repositoryNameWithOwner:entry.repo,branchName:entry.headRef},
+        expectedHeadOid:entry.head,message:{headline},fileChanges:{}};
+      const result=await writer.graphql('mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}',{input});
+      check(validatorCommit(result?.createCommitOnBranch?.commit?.oid),'DEPENDENCY_COMMIT');
+    });
+    return change('waiting',{reason:'synchronize',notBefore:now()+synchronizeGrace});
+  }
   if(entry.status!=='prepared'){
     const last=await lastTransition(io,events);
     await change('prepared',{marker:last?.id??0});
