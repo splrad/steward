@@ -45,5 +45,7 @@ if($LASTEXITCODE -ne 0) { throw 'Fixture build failed' }
     expect(await git('rev-parse', 'HEAD')).toBe(sourceSha);
     expect(await git('status', '--porcelain')).toBe('');
     expect(() => assertBuildDirectoriesSeparate(source, join(source, 'overwrite'))).toThrow();
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 }, 120_000);
