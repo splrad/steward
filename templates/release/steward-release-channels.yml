@@ -76,7 +76,7 @@ jobs:
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           working_directory: controller
           install_args: --locked
           cache: false
@@ -132,7 +132,7 @@ jobs:
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           working_directory: controller
           install_args: --locked
           cache: false
@@ -211,7 +211,7 @@ jobs:
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           working_directory: controller
           install_args: --locked
           cache: false
@@ -360,7 +360,7 @@ jobs:
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           working_directory: controller
           install_args: --locked
           cache: false
@@ -520,7 +520,7 @@ jobs:
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           working_directory: controller
           install_args: --locked
           cache: false
@@ -693,7 +693,7 @@ jobs:
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           working_directory: controller
           install_args: --locked
           cache: false
@@ -1068,7 +1068,7 @@ jobs:
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           working_directory: controller
           install_args: --locked
           cache: false
@@ -1232,7 +1232,7 @@ jobs:
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           working_directory: controller
           install_args: --locked
           cache: false
