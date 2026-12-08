@@ -31,7 +31,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           install_args: --locked node
           cache: false
           env: false
@@ -65,7 +65,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           install_args: --locked node
           cache: false
           env: false
@@ -99,7 +99,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           install_args: --locked node
           cache: false
           env: false
@@ -135,7 +135,7 @@ jobs:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.12.4
+          version: 2026.12.5
           install_args: --locked node
           cache: false
           env: false
