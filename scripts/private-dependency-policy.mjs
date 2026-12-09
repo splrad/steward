@@ -16,6 +16,11 @@ export async function loadPolicy(){
     &&item.lockException.patchPath==='safe-settings/upstream-package-lock.patch'
     &&/^[a-f0-9]{64}$/.test(item.lockException.manifestSha256),'LOCK_EXCEPTION_POLICY');
   for (const item of policy.administrators) {
+    const removals=item.lockException?.reviewedRemovals;
+    if(removals!==undefined)assert(Array.isArray(removals)&&removals.every(row=>row&&
+      Object.keys(row).sort().join(',')==='originalLockSha256,packageJsonSha256,previousManifestSha256,sourceSha'&&
+      /^[a-f0-9]{40}$/.test(row.sourceSha)&&[row.originalLockSha256,row.packageJsonSha256,row.previousManifestSha256]
+        .every(digest=>/^[a-f0-9]{64}$/.test(digest))),'LOCK_EXCEPTION_REMOVAL_POLICY');
     for (const step of item.runtimePreparations ?? []) {
       if (step.manifestSha256 === undefined) continue;
       assert(item.lockException && step.directory === '.safe-settings-code' && step.phase === 'after-install'
