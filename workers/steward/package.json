@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "jose": "6.2.19",
+    "jose": "6.3.0",
     "minimatch": "11.0.10",
     "@splrad/steward-core": "file:../../packages/core"
   },
