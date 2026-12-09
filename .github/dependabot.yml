@@ -8,6 +8,11 @@ updates:
       time: "08:00"
       timezone: Asia/Shanghai
     groups:
+      settings-events-cloudflare:
+        patterns: ["@cloudflare/vite-plugin", cf, miniflare]
+      settings-events-cloudflare-security:
+        applies-to: security-updates
+        patterns: ["@cloudflare/vite-plugin", cf, miniflare, ws]
       shared-npm-security:
         applies-to: security-updates
         patterns: [minimatch, typescript, vitest, "@types/node", "@types/mustache"]
