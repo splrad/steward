@@ -2,6 +2,7 @@ import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {parseAcceptanceTarget} from '../bootstrap-acceptance.mjs';
 import {replaceScanOutput} from '../private-scan-output.mjs';
 import {assertActionInputs,reusableActions,verifyReusableLock} from '../private-reusable-actions.mjs';
+import {rebaseLock,writeLockProposal} from '../private-lock-proposal.mjs';
 import {effectiveLock} from '../private-lock-exception.mjs';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
@@ -799,4 +800,42 @@ test('model dependency job compares Git snapshots from template adoption through
   await rm(join(workspace,'package.json'));
   await writeFile(join(workspace,'model.mjs'),'export {};\n');
   await assert.rejects(compare(template,commit('application without manifests')),/GOVERNANCE_INPUT_UNCOVERED/);
+});
+
+test('lock renewal keeps upstream additions and the approved fixes, and detects incompatible overlaps', () => {
+  const entry = version => ({version,resolved:'https://registry.npmjs.org/demo/-/demo-'+version+'.tgz',integrity:'sha512-AAAA'});
+  const bytes = packages => Buffer.from(JSON.stringify({lockfileVersion:3,packages:{'':{},...packages}}));
+  const before = bytes({demo:entry('1.0.0'),removed:entry('1.0.0')});
+  const approved = bytes({demo:entry('1.2.0')});
+  const next = bytes({demo:entry('1.1.0'),added:entry('2.0.0'),removed:entry('1.0.0')});
+  assert.deepEqual(JSON.parse(rebaseLock(before,approved,next)).packages,{'':{},added:entry('2.0.0'),demo:entry('1.2.0')});
+  const superseded = bytes({demo:entry('1.3.0')});
+  assert.deepEqual(rebaseLock(before,approved,superseded),superseded);
+  assert.throws(()=>rebaseLock(before,approved,bytes({demo:{...entry('1.1.0'),dependencies:{x:'2'}}})),/PROPOSAL_OVERLAP/);
+  assert.throws(()=>rebaseLock(before,approved,bytes({demo:{...entry('1.2.0'),integrity:'sha512-BBBB'}})),/PROPOSAL_OVERLAP/);
+});
+
+test('a proposed patch replays against the new release and requires a separate approved record', async t => {
+  const root=await mkdtemp(join(tmpdir(),'lock-proposal-test-'));
+  t.after(()=>rm(root,temporaryDirectoryCleanup));
+  const bytes = packages => Buffer.from(JSON.stringify({lockfileVersion:3,packages:{'':{},...packages}},null,2)+'\n');
+  const original=bytes({}), approved=bytes({demo:{version:'1.0.1'}}), next=bytes({new:{version:'2.0.0'}});
+  const oldManifest=Buffer.from('old'), packageJson=Buffer.from('{}'), upstream='org/demo';
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const oldPatch=Buffer.from('diff --git a/package-lock.json b/package-lock.json\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-old\n+new\n');
+  const run=digest(oldManifest)+' 1\\t1\\tpackage-lock.json';
+  const output=join(root,'proposal');
+  await writeLockProposal({original,approved,next,packageJson,upstream,oldManifest,oldPatch,run,output});
+  const manifest=await readFile(join(output,'upstream-lock-exception.json'));
+  const patch=await readFile(join(output,'upstream-package-lock.patch'));
+  const {preparation,oldStat,newStat}=JSON.parse(await readFile(join(output,'review.json')));
+  assert.equal(preparation.sha256,digest(run.replace(digest(oldManifest),digest(manifest)).replace(oldStat,newStat)));
+  const item={upstream,lockException:{},runtimePreparations:[]};
+  const input={item,sourceSha:SHA,directory:root,manifest,patch,verifyRelease:async()=>({sha:SHA})};
+  await writeFile(join(root,'package.json'),packageJson);
+  await writeFile(join(root,'package-lock.json'),next);
+  await assert.rejects(effectiveLock(input),/LOCK_EXCEPTION_MANIFEST_HASH/);
+  item.runtimePreparations.push(preparation);
+  await effectiveLock(input);
+  assert.deepEqual(await readFile(join(root,'package-lock.json')), rebaseLock(original,approved,next));
 });

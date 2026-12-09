@@ -16,6 +16,7 @@ import {assertActionInputs,reusableActions,verifyReusableLock} from './private-r
 import {miseFindings} from './private-tool-security.mjs';
 import {scanTools,publicBytes} from './private-tool-security.mjs';
 import {effectiveLock} from './private-lock-exception.mjs';
+import {writeLockProposal} from './private-lock-proposal.mjs';
 import {callsNpm,syncMiseDocument} from './settings-mise-runtime.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 export function run(command,args,cwd,env,accepted=[0]){
@@ -217,7 +218,7 @@ export async function main(env=process.env,resolveController=validationControlle
       for(let page=1;page<=10;page++){const rows=await github(`/repos/jdx/mise/security-advisories?per_page=100&page=${page}`,env.GH_TOKEN);supplier.miseAdvisories.push(...rows);if(rows.length<100)break;assert(page<10,'MISE_ADVISORY_PAGINATION');}
       await writeFile(join(out,'supplier-data.json'),JSON.stringify(supplier));
     }
-    let baseWorkflow;
+    let baseWorkflow, reviewedBase;
     for(const side of ['base','head']){
       const sha=value.input[side],entries=tree(workspace,sha);(modelWorker?assertModelJobsScope:lifecycle?assertLifecycleScope:governanceOnly?assertGovernanceOnlyScope:assertInputScope)(entries.map(e=>e.path));const snapshot={sha,upstream:null,actions:[],coverage:[]};report.snapshots[side]=snapshot;
       const managedPaths=managedOnly?['AGENTS.md','CONTRIBUTING.md','.github/labeler.yml','.github/release-template.md.mustache','.github/workflows/pr-labeler.yml','.github/workflows/pr-title.yml']:['.github/labeler.yml','.github/workflows/pr-labeler.yml'];
@@ -276,10 +277,26 @@ export async function main(env=process.env,resolveController=validationControlle
         const source=upstreamReference(workflow.toString(),item);
         const ref=source.sha;
         snapshot.upstream=await upstreamFiles(item,ref,input,env.GH_TOKEN);
-        snapshot.upstream.lockException=await effectiveLock({item,sourceSha:ref,directory:input,
-          verifyRelease:preparation=>verifyUpstreamRelease(source,item,preparation,path=>github(path,env.GH_TOKEN)),
-          manifest:blob(workspace,entries,'safe-settings/upstream-lock-exception.json',true),
-          patch:blob(workspace,entries,'safe-settings/upstream-package-lock.patch',true)});
+        const manifest=blob(workspace,entries,item.lockException?.manifestPath??'safe-settings/upstream-lock-exception.json',true);
+        const patch=blob(workspace,entries,item.lockException?.patchPath??'safe-settings/upstream-package-lock.patch',true);
+        const verifyRelease=preparation=>verifyUpstreamRelease(source,item,preparation,path=>github(path,env.GH_TOKEN));
+        const lockPath=join(input,'package-lock.json');
+        const original=await readFile(lockPath);
+        if(side==='head' && env.GITHUB_EVENT_NAME==='pull_request' && reviewedBase && ref!==reviewedBase.ref &&
+          manifest?.equals(reviewedBase.manifest) && patch?.equals(reviewedBase.patch) &&
+          (snapshot.upstream.files['package-lock.json']!==reviewedBase.exception.originalLockSha256 ||
+           snapshot.upstream.files['package.json']!==reviewedBase.exception.packageJsonSha256)){
+          const preparation=item.runtimePreparations.find(step=>step.manifestSha256===hash(manifest));
+          await verifyRelease(preparation);
+          const installIndex=source.job.steps.findIndex(callsNpm);
+          await writeLockProposal({original:reviewedBase.original,approved:reviewedBase.effective,next:original,
+            packageJson:await readFile(join(input,'package.json')),upstream:item.upstream,oldManifest:manifest,
+            oldPatch:patch,run:source.job.steps[installIndex-1].run,output:join(out,'lock-proposal')});
+        }
+        snapshot.upstream.lockException=await effectiveLock({item,sourceSha:ref,directory:input,verifyRelease,manifest,patch});
+        if(side==='base' && snapshot.upstream.lockException?.schemaVersion===2){
+          reviewedBase={ref,original,manifest,patch,exception:snapshot.upstream.lockException,effective:await readFile(lockPath)};
+        }
         snapshot.upstream.effectiveLockSha256=hash(await readFile(join(input,'package-lock.json')));
         snapshot.upstream.callerWorkflowSha256=hash(workflow);
         snapshot.upstream.installationBoundary='Declared checkout and lock bytes verified; shell/install behavior remains under normal protected PR review.';
