@@ -288,3 +288,12 @@ test('retains the product signing job and untouched release units when changing 
   adopted.jobs.build.steps.find(s=>s.name==='Collect selected files').run+='\n./custom-inspection';
   assert.throws(()=>adaptBuild(YAML.stringify(adopted),seed,[one]),/jobs.build/);
 });
+
+test('Renovate repository configuration alone does not require a product workflow',()=>{
+  for(const config of ['renovate.json','.github/renovate.json']){
+    const inventory=['profile/README.md','.copier-answers.yml','.github/workflows/pr-labeler.yml',config];
+    assert.equal(requiresProductCI(inventory,'native'),false);
+    assert.equal(requiresProductCI([...inventory,'src/product.js'],'native'),true);
+    assert.equal(requiresProductCI(['src/'+config],'native'),true);
+  }
+});

@@ -32,7 +32,7 @@ export async function regular(workspace,path) {
   check(actual.startsWith(root+sep)&&info.isFile()&&!info.isSymbolicLink(),'FILE_BOUNDARY');return file;
 }
 // Community repositories can contain governance metadata alongside documentation.
-const communityFiles=new Set([...configurationCallers,repositoryPolicyAdoptionPath,'LICENSE','.copier-answers.yml','.github/VULNERABILITY_REPORT.yml',
+const communityFiles=new Set([...configurationCallers,repositoryPolicyAdoptionPath,'LICENSE','renovate.json','.github/renovate.json','.copier-answers.yml','.github/VULNERABILITY_REPORT.yml',
   '.github/labeler.yml','.github/release-template.md.mustache','.github/workflows/actions.lock',
   '.github/workflows/pr-labeler.yml','.github/workflows/pr-title.yml']);
 export function documentationOnly(files) {

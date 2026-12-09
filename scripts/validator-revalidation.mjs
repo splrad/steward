@@ -88,6 +88,18 @@ function dependencyBranch(pr) {
     && pr.head.ref!==pr.head.repo.default_branch && pr.head.ref.startsWith(prefix);
 }
 
+// A loose status-check rule can report "blocked" even when the bot head lacks
+// the live base. Resolve the named branch, not the PR event's cached base SHA.
+async function includesLiveBase(writer,root,base,head) {
+  const ref=await get(writer,root+'/git/ref/heads/'+base.split('/').map(encodeURIComponent).join('/'));
+  check(ref.ref==='refs/heads/'+base&&ref.object?.type==='commit'&&validatorCommit(ref.object.sha),'BASE_REF');
+  const sha=ref.object.sha;
+  if(sha===head)return true;
+  const comparison=await get(writer,root+'/compare/'+sha+'...'+head+'?per_page=1');
+  check(comparison.base_commit?.sha===sha&&validatorCommit(comparison.merge_base_commit?.sha),'BASE_COMPARISON');
+  return comparison.merge_base_commit.sha===sha;
+}
+
 function revalidationWait(pr) {
   if(dependencyBotIds.has(pr.user?.id)&&!dependencyBranch(pr))return 'dependency-managed';
   if(ownedRelease(pr))return 'release-managed';
@@ -246,13 +258,13 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
     const reason=revalidationWait(fresh);
     if(reason && reason!=='base-behind')return change('waiting',{reason});
     if(await mergeManaged(io,fresh))return change('waiting',{reason:'merge-management'});
-    if(reason==='base-behind'){
-      const update=await io.withBranchWriter(writer=>writer.request('PUT',path+'/update-branch',{expected_head_sha:entry.head}));
-      check(update.status===202,'UPDATE_BRANCH',update.status);
-      return change('waiting',{reason:'synchronize',notBefore:now()+synchronizeGrace});
-    }
     const headline='ci: refresh required validation '+state.validator;
     await io.withBranchWriter(async writer=>{
+      if(!await includesLiveBase(writer,root,entry.base,entry.head)){
+        const update=await writer.request('PUT',path+'/update-branch',{expected_head_sha:entry.head});
+        check(update.status===202,'UPDATE_BRANCH',update.status);
+        return;
+      }
       // Read the tip itself so a lost mutation response or journal save cannot create a loop.
       const tip=await get(writer,root+'/commits/'+entry.head);
       check(tip.sha===entry.head,'DEPENDENCY_HEAD');
