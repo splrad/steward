@@ -45,7 +45,7 @@
     "@types/node": "26.6.11",
     "@vercel/ncc": "0.45.0",
     "es-module-lexer": "3.0.5",
-    "release-please": "17.11.2",
+    "release-please": "17.12.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
