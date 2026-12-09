@@ -45,3 +45,13 @@ Linux扫描容器保留cap-drop=ALL、no-new-privileges及只读输入/rootfs；
 Copier 文件继续匹配可信版本原文。发布 workflow 的结构必须与当前正式模板一致，中央 checkout 引用限当前可信控制器或其已验证祖先；第三方 Action 不接受替换。唯一允许的中央 product-release reusable workflow 从已验证祖先 Git 对象展开，其 Action 和 mise 声明纳入相同扫描；其他 reusable 或再次嵌套拒绝。Action 锁身份、tag/SHA、完整清单及在线 zizmor 检查保留；所有声明的 mise 版本另用供应商公告检查，缺失或不完整信息失败。源文件在原 Linux/Windows 低权限 job 中验证，不抑制 source job。样本复用中央已固定的 TypeScript 工具链编译 JS、执行编译产物行为测试、类型检查、配置一致性及重复构建产物比较；扫描 job 仍只读候选 blob、不执行样本代码。必需检查、权限和 Environment 不变。
 
 下列样本行为用于复核历史隔离证据。样本发布和分发 workflow、私有发行初始化及显式恢复均已退出线上验收。
+
+### 上游升级的锁补丁提案
+
+管理员仓 PR 切换正式版本并沿用旧例外时，Dependency review 先验证基底的补丁和实际安装步骤，再比较新版官方锁。依赖输入有变化时，私仓该次运行的 `private-dependency-evidence-<run>-<attempt>` 产物中，`lock-proposal/` 保存拟用的补丁、例外清单和 `review.json`。其中的 `oldStat`、`newStat` 及清单摘要供更新安装前校验，`preparation` 供中央 PR 审查。检查继续按已发布的批准记录判定。
+
+提案保留上游新增的包和已批准的修复。双方修改同一项时，只自动处理同一 registry 包、元数据一致、同一主版本内的明确版本递进。其他冲突需要人工核对。上游已完整覆盖旧修复时，`review-removal` 提醒维护者验证能否退役例外。
+
+维护者在管理员 PR 验证新锁的安装和兼容性。中央 PR 添加新批准记录后，等生效规则引用新验证器，再由管理员 PR 的依赖扫描核对基底和新锁。两个版本的批准记录在此期间都须可用。
+
+管理员 PR 删除旧例外时，检查器核对正式发布来源、安装流程和官方原锁，生成退役对照记录。新版原锁已覆盖旧补丁时可继续正常扫描和审查。若上游重构使自动对照无法确认覆盖，中央审查可在 `lockException.reviewedRemovals` 登记该次对照的三项摘要和上游提交（`previousManifestSha256`、`sourceSha`、`packageJsonSha256`、`originalLockSha256`）。每条记录仅适用于所列的一次转换。
