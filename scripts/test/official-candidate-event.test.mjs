@@ -1033,12 +1033,24 @@ test('reads back unknown candidate writes across Runs and preserves manual edits
 test('all three private model receipts bind the source and only accept evidenced fallback',()=>{
   for (const purpose of ['quality','classify','release']) {
     const binding={key:'test-key',digest:'test-digest',purpose};
-    const primary={...binding,model:'gpt-6.2-sol',effort:purpose==='quality'?'low':'medium',status:'RETURNED',text:'{}'};
+    const primary={...binding,model:'legacy-model',effort:purpose==='quality'?'low':'medium',status:'RETURNED',text:'{}'};
     const fallback={...binding,status:'RETURNED',text:'{}',model:'organization-default-model',provider:'copilot',fallbackReason:'SUBSCRIPTION_EXHAUSTED'};
     assert.equal(readModelResult(primary,binding).provider,'chatgpt');
     assert.equal(readModelResult(fallback,binding).provider,'copilot');
     assert.equal(readModelResult(fallback,binding).model,'organization-default-model');
-    assert.throws(()=>readModelResult({...primary,model:fallback.model},binding),/RESPONSE_UNKNOWN/);
+    const selected={...primary,provider:'chatgpt',requestedModel:'recommended',model:'recommended',effortSource:'task',cliVersion:'fixture'};
+    assert.equal(readModelResult(selected,binding).model,'recommended');
+    const routed=readModelResult({...selected,model:'routed',effort:'high',effortSource:'default'},binding);
+    assert.equal(routed.requestedModel,'recommended');
+    assert.equal(routed.model,'routed');
+    assert.equal(routed.effort,'high');
+    assert.equal(routed.cliVersion,'fixture');
+    for (const change of [{requestedModel:''},{model:'a\nb'},{cliVersion:undefined},{effort:'high'},
+      {effortSource:'default'},{effortSource:'custom'},{provider:undefined},{status:'MODEL_UNAVAILABLE'}]) {
+      assert.throws(()=>readModelResult({...selected,...change},binding),/RESPONSE_UNKNOWN/);
+    }
+    assert.throws(()=>readModelResult({...primary,effort:'high'},binding),/RESPONSE_UNKNOWN/);
+    assert.throws(()=>readModelResult({...binding,provider:'chatgpt',status:'WAIT_AUTH'},binding),/WAIT_AUTH/);
     assert.throws(()=>readModelResult({...fallback,status:'WAIT_AUTH',model:undefined},binding),/WAIT_AUTH/);
     for (const change of [{key:'other'},{digest:'other'},{model:''},{model:undefined},{fallbackReason:'RATE_LIMITED'},{provider:'other'}]) {
       assert.throws(()=>readModelResult({...fallback,...change},binding),/RESPONSE_UNKNOWN/);
@@ -1074,4 +1086,12 @@ test('automatic PR classifications reuse successful decisions and manual reruns 
   await run({rules:'b'.repeat(40)});
   await run({input:'changed patch'});
   assert.equal(calls,4);
+  const subscription={...options,input:'subscription',infer:async()=>({
+    provider:'chatgpt',model:'routed',text:JSON.stringify({decision:'eligible',reason:'fixture'})})};
+  await cachedClassification(github,subscription);
+  const cached=await cachedClassification(github,{...subscription,infer:()=>assert.fail('unexpected repeat')});
+  assert.equal(cached.model,'routed');
+  assert.equal(cached.provider,'chatgpt');
+  records.at(-1).output.text='{}';
+  await assert.rejects(cachedClassification(github,subscription),/IMPACT_CACHE_RECORD/);
 });

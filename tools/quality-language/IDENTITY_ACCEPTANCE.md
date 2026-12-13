@@ -21,6 +21,6 @@ gh workflow run ai-identity-acceptance.yml --repo splrad/steward --ref main -f a
 
 每个 job 先核对私有仓库身份，再发送一次固定样本。质量样本失败时停止，release 不会启动。每个中央 job 最多运行 58 分钟。
 
-Run artifact `identity-quality-RUN_ID-1`、`identity-release-RUN_ID-1` 各含 `identity-acceptance.json`。成功记录作业指定的模型、预检配置的模型列表、原生用量单位、controller SHA 和 Run/attempt；不发布生成正文或 SDK 原始错误。失败记录 FAILED_OR_UNKNOWN，不能解释为零调用/零费用。保留十四天，正式采用证据由协调者归档。
+Run artifact `identity-quality-RUN_ID-1`、`identity-release-RUN_ID-1` 各含 `identity-acceptance.json`。预检只确认私有作业就绪。成功记录服务来源、返回的模型名称、可用的用量数据、controller SHA 和 Run/attempt。动态选模的 ChatGPT 作业还记录请求模型、推理强度及其来源和 CLI 版本。验收记录不发布生成正文或 SDK 原始错误。失败记录 FAILED_OR_UNKNOWN，不能解释为零调用/零费用。保留十四天，正式采用证据由协调者归档。
 
 成功记录覆盖两个固定样本；真实业务写回与跨 runner 会话续期分别验收。
