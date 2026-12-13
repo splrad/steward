@@ -18,7 +18,7 @@ test('each purpose generates once with fixed inputs and preserves only identity 
     const calls = [];
     const run = async (mode, input) => {
       calls.push({ mode, input });
-      return mode === 'preflight' ? { status: 'READY', models: ['actual'] } : { status: 'RETURNED', model: 'actual', usage: { requests: 1 }, text: 'not published' };
+      return mode === 'preflight' ? { status: 'READY', workerSha: sha } : { status: 'RETURNED', provider: 'chatgpt', model: 'actual', requestedModel: 'selected', cliVersion: 'fixture', effort: 'high', effortSource: 'default', usage: { requests: 1 }, text: 'not published' };
     };
     const forbidden = async () => { throw new Error('WRONG_ADAPTER'); };
     const result = await acceptIdentity(purpose, env, { qualityLanguage: purpose === 'quality' ? run : forbidden, releaseNotes: purpose === 'release' ? run : forbidden });
@@ -28,7 +28,11 @@ test('each purpose generates once with fixed inputs and preserves only identity 
     const input = JSON.parse(calls[1].input);
     if (purpose === 'release') { assert.ok(input.prompt.includes('以中文为主体语言')); assert.equal(input.sources.length, 1); }
     else assert.equal(input.items.length, 1);
-    assert.deepEqual(result.models, ['actual']);
+    assert.equal(result.models, undefined);
+    assert.equal(result.model, 'actual');
+    assert.equal(result.requestedModel, 'selected');
+    assert.equal(result.effortSource, 'default');
+    assert.equal(result.cliVersion, 'fixture');
     assert.equal(result.controllerSha, sha);
     assert.equal(result.text, undefined);
   }

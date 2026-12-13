@@ -39,7 +39,8 @@ export async function acceptIdentity(purpose, env, adapters = { qualityLanguage,
   if (result.status !== 'RETURNED' || !result.model) throw new Error('ACCEPTANCE_RESPONSE_UNVERIFIED');
   return { status: 'RETURNED', purpose, synthetic: true, fullConsumerAcceptance: false,
     repository: env.GITHUB_REPOSITORY, runId: env.GITHUB_RUN_ID, attempt: 1,
-    controllerSha: env.GITHUB_SHA, models: preflight.models, model: result.model, usage: result.usage };
+    controllerSha: env.GITHUB_SHA, provider: result.provider, model: result.model, requestedModel: result.requestedModel,
+    effort: result.effort, effortSource: result.effortSource, cliVersion: result.cliVersion, usage: result.usage };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
