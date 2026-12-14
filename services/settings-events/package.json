@@ -15,6 +15,6 @@
     "@cloudflare/vite-plugin": "2.0.0-rc.9",
     "cf": "1.0.0-rc.9",
     "miniflare": "5.20261203.0-beta",
-    "vite": "8.4.1"
+    "vite": "8.4.2"
   }
 }
