@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 import os
 import sys
 import unittest
@@ -38,6 +39,39 @@ class DependencyRunnerTest(unittest.TestCase):
             {"filename": f, "status": "modified"}
             for f in ["package.json", "package-lock.json"]
         ]
+
+    def test_grouped_workspace_update_and_manifest_boundaries(self):
+        files = self.files + [
+            {"filename": name, "status": "modified"}
+            for name in (
+                "services/settings-events/package.json",
+                "workers/steward/package.json",
+                "workers/steward/package-lock.json",
+            )
+        ]
+        self.assertTrue(runner.dependency_files(files))
+        self.assertFalse(runner.dependency_files(files[2:]))
+        for path in (
+            "packages/runner/dist/package.json",
+            "services/unknown/package.json",
+            "services/settings-events/package-lock.json",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(
+                    runner.dependency_files(
+                        files + [{"filename": path, "status": "modified"}]
+                    )
+                )
+
+    def test_workspace_manifests_match_reviewed_list(self):
+        root = SCRIPT.parents[1]
+        patterns = json.loads((root / "package.json").read_text())["workspaces"]
+        manifests = {
+            path.relative_to(root).as_posix()
+            for pattern in patterns
+            for path in root.glob(pattern + "/package.json")
+        }
+        self.assertEqual(manifests, runner.WORKSPACE_MANIFESTS)
 
     def test_rejects_stale_head_fork_mixed_changes_and_partial_file_lists(self):
         self.assertTrue(runner.eligible(self.pr, 570, HEAD))
