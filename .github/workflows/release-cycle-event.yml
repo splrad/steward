@@ -127,7 +127,7 @@ jobs:
         id: official_draft
         # GitHub object readback decides whether a partial Action can be resumed.
         continue-on-error: true
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a
         with:
           repo-url: ${{ steps.official_plan.outputs.owner }}/${{ steps.official_plan.outputs.repo }}
           target-branch: ${{ steps.official_plan.outputs.target_branch }}
