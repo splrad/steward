@@ -15,7 +15,15 @@ REPO = "splrad/steward"
 REPO_ID = 1296724484
 BUNDLE = "packages/runner/dist/index.js"
 SOURCE_WORKFLOW = ".github/workflows/steward-source.yml"
-MANIFESTS = {
+# Only explicitly reviewed workspace manifests may accompany the root lock.
+WORKSPACE_MANIFESTS = {
+    "packages/core/package.json",
+    "packages/github/package.json",
+    "packages/runner/package.json",
+    "packages/runtime/package.json",
+    "services/settings-events/package.json",
+}
+MANIFESTS = WORKSPACE_MANIFESTS | {
     directory + name
     for directory in ("", "workers/steward/", "tools/quality-language/")
     for name in ("package.json", "package-lock.json")
