@@ -19,7 +19,7 @@ import { bodyDigest, computeOfficialCandidate, draftOfficialCandidate, officialC
   nativeDraftBody, officialNotes, officialRoundMarker, readProductMaintainer, renderOfficialHomepage, validateOfficialMergeEvent, verifyOfficialMerge } from '../official-release-candidate.mjs';
 import { candidateDiagnostic, candidateEvent, officialCandidateRoute, prepareOfficialCandidate } from '../official-candidate-event.mjs';
 import { compatibleExistingCandidate, writeOfficialCandidate } from '../official-candidate-write.mjs';
-import { classifyPull, impactTarget, manualClassificationDelivery } from '../pr-release-impact.mjs';
+import { classifyPull, comparisonDiff, impactFiles, impactTarget, manualClassificationDelivery } from '../pr-release-impact.mjs';
 
 test('manual rejudgments keep their delivery on runner retries and change it on a separate dispatch',()=>{
   assert.equal(manualClassificationDelivery('46634463787'),'00000000-0000-8000-8000-000adba1722b');
@@ -251,6 +251,67 @@ test('a native manual correction wins even when it lands inside the App label re
     assert.equal(await classifyPull(correction,io,()=>assert.fail('no model on label events')),'preserved');
     assert.deepEqual(writes,[!desired,desired]);
   }
+});
+
+test('release impact recovers an exact rename and all changes inside a minified bundle', async () => {
+  const rename = {filename:'new.yaml',previous_filename:'old.yaml',status:'renamed',additions:0,deletions:0};
+  const bundle = {filename:'bundle.js',status:'modified',sha:'b'.repeat(40),additions:1,deletions:1};
+  const regular = {filename:'note',patch:'+note',additions:1,deletions:0};
+  const files = async () => [rename, regular, bundle];
+  const current = {base:{sha:'a'.repeat(40)},head:{sha:'c'.repeat(40)},changed_files:3};
+  const repeated = 'x'.repeat(40000);
+  const note = 'diff --git a/note b/note\nnew file mode 100644\nindex 0000000..ccccccc\n--- /dev/null\n+++ b/note\n@@ -0,0 +1 @@\n+note\n';
+  const raw = 'diff --git a/old.yaml b/new.yaml\nsimilarity index 100%\nrename from old.yaml\nrename to new.yaml\n'
+    + note
+    + 'diff --git a/bundle.js b/bundle.js\nindex aaaaaaa..bbbbbbb 100644\n--- a/bundle.js\n+++ b/bundle.js\n'
+    + `@@ -1 +1 @@\n-old(${repeated});left();�\n+replacement(${repeated});right();�\n`;
+  const request = async options => {
+    assert.equal(options.basehead,current.base.sha+'...'+current.head.sha);
+    assert.equal(options.mediaType.format,'diff');
+    assert.equal(options.request.parseSuccessResponseBody,false);
+    return {data:new Response(raw).body};
+  };
+  const compare = (base,head) => comparisonDiff({rest:{repos:{compareCommitsWithBasehead:request}}},{},base,head);
+  const recovered = await impactFiles(current,{files,compare});
+  assert.match(recovered[0].patch,/rename from old.yaml\nrename to new.yaml/);
+  assert.equal(recovered[1],regular);
+  const {edits} = recovered[2].patch.hunks[0];
+  assert.deepEqual(edits.filter(c => c.delete).map(c => c.delete),['old','left']);
+  assert.deepEqual(edits.filter(c => c.insert).map(c => c.insert),['replacement','right']);
+  assert.ok(edits.some(c => c.unchangedCodeUnits > 39000));
+  assert.ok(JSON.stringify(recovered).length < 2000);
+  const extra = note.replaceAll('note','public');
+  for (const bad of [raw+extra,raw.replace(note,''),raw.replace(note,extra),raw+note,
+    raw.replace('100%','99%'), raw.replace('rename from old','rename from other'),
+    raw.replace('bbbbbbb','ccccccc'), raw.replace('a/bundle.js','a/other.js'),raw.replace('@@ -1','@@ -1,4'),
+    raw.slice(0,raw.indexOf('+replacement')), raw+'diff --git a/old.yaml b/new.yaml\n',
+    raw.replace('old(', 'old\0('),raw.replace('--- a/bundle.js','Binary files differ')]) {
+    await assert.rejects(impactFiles(current,{files,compare:async()=>bad}));
+  }
+  const invalid=async()=>({data:new Response(Uint8Array.of(0xff)).body});
+  await assert.rejects(comparisonDiff({rest:{repos:{compareCommitsWithBasehead:invalid}}},{},'base','head'), TypeError);
+});
+
+test('release impact keeps existing labels on partial evidence and rechecks the head after comparison', async () => {
+  const repo = {id:17,full_name:product.name,owner:{id:302208797},default_branch:'main'};
+  const current = {...pr,head:{...pr.head,ref:'change'},base:{...pr.base,sha:sourceSha},changed_files:1,labels:[{name:'Internal'}]};
+  const target = impactTarget({action:'opened',repository:repo,pull_request:current});
+  const file = {filename:'file',status:'modified',sha:'b'.repeat(40),patch:'-old',additions:1,deletions:1};
+  const text = 'diff --git a/file b/file\nindex aaaaaaa..bbbbbbb 100644\n--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n';
+  const io = {pull:async()=>structuredClone(current),readme:async()=>'App',files:async()=>[file],
+    events:async()=>[{id:1,event:'labeled',actor:{id:301115370},label:{name:'Internal'}}],
+    compare:async()=>text,remove:()=>assert.fail('label must remain')};
+  let calls = 0;
+  const model=async input=>{
+    calls++;
+    assert.equal(JSON.parse(input).files[0].patch,'@@ -1 +1 @@\n-old\n+new\n');
+    return {text:JSON.stringify({decision:'internal',reason:'fixture'})};
+  };
+  assert.equal(await classifyPull(target,io,model),'internal');
+  await assert.rejects(classifyPull(target,{...io,compare:async()=>text.replace('+new\n','')},model),
+    /IMPACT_CLASSIFICATION_UNAVAILABLE/);
+  assert.equal(await classifyPull(target,{...io,compare:async()=>{current.head.sha='d'.repeat(40);return text;}},model),'superseded');
+  assert.equal(calls,1);
 });
 
 test('App classifies the current PR, preserves manual changes and preserves automatic labels on failure', async () => {
