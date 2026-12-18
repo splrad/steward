@@ -24,6 +24,9 @@ spec = importlib.util.spec_from_file_location("profile_rules", Path(__file__).wi
 rules = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rules)
 
+JACTIONLINT = "github:jdx/jactionlint"
+ARBITRE = "github:jdx/arbitre"
+
 
 def require(condition, message):
     if not condition:
@@ -105,11 +108,34 @@ def lock_tools(document):
     return tools
 
 
+def arbitre_layout(previous, item):
+    """Translate only the trusted v2 layout. The normal asset checks still run for both runners."""
+    require(previous["backend"] == JACTIONLINT and re.fullmatch(r"2\.[0-9]+\.[0-9]+", previous["version"])
+            and re.fullmatch(r"3\.[0-9]+\.[0-9]+", item["version"]), "Expected jactionlint v2 to arbitre v3")
+    layout = {**previous, "backend": ARBITRE}
+    for platform in rules.PLATFORMS:
+        old = previous[platform]
+        require(rules.release_repository(old["url"]) == "jdx/jactionlint"
+                and old["provenance"] == "github-attestations", "Unexpected jactionlint supplier")
+        layout[platform] = {**old, "url": old["url"].replace("jactionlint", "arbitre"),
+                            "url_api": old["url_api"].replace("/jdx/jactionlint/", "/jdx/arbitre/")}
+        asset = item[platform]
+        api = layout[platform]["url_api"].rsplit("/", 1)[0]
+        require(asset["url"] == layout[platform]["url"].replace(previous["version"], item["version"])
+                and re.fullmatch(re.escape(api) + r"/[1-9][0-9]*", asset["url_api"])
+                and re.fullmatch(r"sha256:[a-f0-9]{64}", asset["checksum"]), f"Unexpected arbitre asset for {platform}")
+    return layout
+
+
 def checked_records(original, candidate):
     before = lock_tools(original)
     after = lock_tools(candidate)
     require({k: v for k, v in original.items() if k != "tools"} ==
             {k: v for k, v in candidate.items() if k != "tools"}, "Unsupported lockfile contract change")
+    if before.keys() - after.keys() == {JACTIONLINT} and after.keys() - before.keys() == {ARBITRE}:
+        previous, = before.pop(JACTIONLINT)
+        item, = after[ARBITRE]
+        before[ARBITRE] = [arbitre_layout(previous, item)]
     require(before.keys() == after.keys(), "Tool inventory change needs a trusted supplier contract")
     for key, records in after.items():
         previous, = before[key]
@@ -129,6 +155,27 @@ def checked_records(original, candidate):
                 else:
                     require(item[field] == value, f"Unexpected {key} {field} change")
         yield key, previous, item
+
+
+def stage_arbitre_tests(base, head, before, after, directory):
+    """Build a test-only mise root from policy and the verified release, never from PR config."""
+    config = lock_blob("policy", base, "mise.toml").replace(JACTIONLINT.encode(), ARBITRE.encode())
+    require(lock_blob("target", head, "mise.toml") == config, "Migrate only the jactionlint tool declaration")
+    old, = before["tools"][JACTIONLINT]
+    new, = after["tools"][ARBITRE]
+    lock = lock_blob("policy", base, "mise.lock").decode()
+    start = lock.index(f'[[tools."{JACTIONLINT}"]]')
+    block, separator, rest = lock[start:].partition('\n[[tools.')
+    block = block.replace("jactionlint", "arbitre").replace(old["version"], new["version"])
+    for platform in rules.PLATFORMS:
+        for field in ("url_api", "checksum"):
+            block = block.replace(old[platform][field].replace("jactionlint", "arbitre"), new[platform][field])
+    lock = lock[:start] + block + separator + rest
+    require(tomllib.loads(lock) == after, "Keep the arbitre migration separate from other lock updates")
+    directory.mkdir()
+    (directory / "mise.toml").write_bytes(config)
+    (directory / "mise.lock").write_bytes(lock.encode())
+    shutil.copytree("policy/.mise/locks", directory / ".mise/locks")
 
 
 def verify_other_locks(base, head):
@@ -189,7 +236,8 @@ def verify_other_locks(base, head):
             new_date = re.search(r"/download/(\d{8})/", url)
             require(old_date and new_date, "Unexpected CPython release date")
             expected = expected.replace(old_date[1], new_date[1])
-        require(url == expected, "Candidate release name or platform differs from trusted layout")
+        require(url == expected, f"{key} {platform}: release name or platform differs from trusted layout. "
+                "Check upstream renames and migrate the tool and its callers before updating the lock.")
         if old.netloc == "github.com":
             prefix = old.path.split("/releases/download/")[0] + "/releases/download/"
             require(re.fullmatch(re.escape(prefix) + r"[\w.+-]+/[\w.+-]+", new.path), "Unexpected release asset")
@@ -203,6 +251,10 @@ def verify_other_locks(base, head):
         with tool_directory() as directory:
             digest = verify_archive(asset, directory / "archive")
         print(f"Verified {key} {version} {platform} {digest}")
+    if base_repo == "policy" and JACTIONLINT in before["tools"] and ARBITRE in after["tools"]:
+        stage_arbitre_tests(base, head, before, after, Path("arbitre-tests"))
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print("test-root=arbitre-tests", file=output)
 
 
 def tool(key, item, root):

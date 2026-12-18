@@ -200,6 +200,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: policy
       - name: Verify changed candidate lock assets on this platform
+        id: locks
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -209,6 +210,15 @@ jobs:
           if [[ -f policy/scripts/steward-ci-candidate.py ]]; then
             python policy/scripts/steward-ci-candidate.py full-lock "$BASE" "$HEAD"
           fi
+      - name: Install the verified scanner for migration tests
+        if: steps.locks.outputs.test-root == 'arbitre-tests'
+        working-directory: arbitre-tests
+        env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/arbitre-tests/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
+          MISE_SAFE: '1'
+          MISE_NODE_COMPILE: 'false'
+        run: mise install --locked github:jdx/arbitre
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: target
       - name: Windows governance promotion checks
@@ -243,7 +253,7 @@ jobs:
         id: full-tests
         if: runner.os != 'Windows' || needs.plan.outputs.profile == 'full'
         env:
-          STEWARD_TEST_TOOLCHAIN_ROOT: ${{ github.workspace }}/policy
+          STEWARD_TEST_TOOLCHAIN_ROOT: ${{ github.workspace }}/${{ steps.locks.outputs.test-root || 'policy' }}
           STEWARD_NODE_TEST_REPORTS: ${{ runner.temp }}/steward-node-junit
         working-directory: target
         shell: bash
@@ -252,7 +262,7 @@ jobs:
           python scripts/test/dependency_runner_test.py
           npm test
           npm run typecheck
-          npm run verify:config -- --toolchain-root "$GITHUB_WORKSPACE/policy"
+          npm run verify:config -- --toolchain-root "$STEWARD_TEST_TOOLCHAIN_ROOT"
       - name: Test template promotion with native Git
         working-directory: target
         run: uv run --project tools/template --frozen python tools/template/test_promotion.py
