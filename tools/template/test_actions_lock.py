@@ -1,11 +1,13 @@
 """Offline transaction boundaries; official network tool acceptance is separate."""
 import hashlib
-import tempfile
 import unittest
 from pathlib import Path
+
 from unittest.mock import patch
 
 import yaml
+
+from fixture_tempdir import FixtureTemporaryDirectory
 import actions_lock as lock
 import copier_bridge as bridge
 
@@ -51,7 +53,7 @@ def fixture_tool(mode, target):
 
 class LockTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='actions-lock-transaction-')
+        self.temp = FixtureTemporaryDirectory(prefix='actions-lock-transaction-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.path = self.root / '.github/workflows/managed.yml'
@@ -123,7 +125,7 @@ class LockTests(unittest.TestCase):
 
     def test_initial_and_incremental_locks_reject_unreachable_global_entries(self):
         for existing in [False, True]:
-            with self.subTest(existing=existing), tempfile.TemporaryDirectory(dir=self.root) as folder:
+            with self.subTest(existing=existing), FixtureTemporaryDirectory(dir=self.root) as folder:
                 target = Path(folder)
                 path = target / '.github/workflows/managed.yml'
                 path.parent.mkdir(parents=True)
@@ -258,7 +260,7 @@ class LockTests(unittest.TestCase):
 
     def test_workflow_or_ecosystem_rewrites_and_missing_coverage_fail(self):
         for case in ['workflow', 'ecosystem', 'coverage', 'wrong-pin', 'verify-write']:
-            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=self.root) as folder:
+            with self.subTest(case=case), FixtureTemporaryDirectory(dir=self.root) as folder:
                 target = Path(folder)
                 path = target / '.github/workflows/managed.yml'
                 path.parent.mkdir(parents=True); path.write_text(YAML, encoding='utf-8')

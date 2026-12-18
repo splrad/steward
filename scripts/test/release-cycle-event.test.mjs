@@ -5,13 +5,35 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
-import { advanceEvent, validateEvent, publicCycleError, withCycleCleanup } from '../release-cycle-event.mjs';
+import { advanceEvent, checkDraftDelivery, coordinatorResult, validateEvent, publicCycleError, withCycleCleanup } from '../release-cycle-event.mjs';
 import registrations from '../../config/release/event-repositories.json' with { type: 'json' };
 import { sha256 } from '../bounded-candidate-contract.mjs';
 const [product]=registrations;
 const source='a'.repeat(40), later='b'.repeat(40);
 const push=sourceSha=>({kind:'push',repositoryId:product.id,sourceSha});
 const publication={kind:'publication',repositoryId:1296724484,productRepositoryId:product.id,runId:52,attempt:1};
+test('reports incomplete delivery after saving the coordinator result and allows ordinary waits',async()=>{
+  const failure=async()=>{throw Error('OFFICIAL_RELEASE_DRAFT_IDENTITY');};
+  const token=await coordinatorResult(()=>assert.fail('publication without release token'),false,{OFFICIAL_TOKEN_OUTCOME:'failure'});
+  assert.deepEqual(token,{status:'BLOCKED',reason:'OFFICIAL_RELEASE_TOKEN_UNAVAILABLE',publishInvoked:false});
+  const preflight=await coordinatorResult(()=>assert.fail('publication after failed preflight'),true,
+    {OFFICIAL_PREFLIGHT_OUTCOME:'failure',OFFICIAL_PREFLIGHT_ERROR:'OFFICIAL_RELEASE_TAG_SOURCE'});
+  assert.deepEqual(preflight,{status:'BLOCKED',reason:'OFFICIAL_RELEASE_TAG_SOURCE',publishInvoked:false});
+  const blocked=await coordinatorResult(failure,true);
+  assert.deepEqual(blocked,{status:'BLOCKED',reason:'OFFICIAL_RELEASE_DRAFT_IDENTITY',publishInvoked:false});
+  assert.throws(()=>checkDraftDelivery(blocked,true),/OFFICIAL_RELEASE_DRAFT_IDENTITY/);
+  await assert.rejects(()=>coordinatorResult(failure,false),/OFFICIAL_RELEASE_DRAFT_IDENTITY/);
+  const workflow=YAML.parse(await readFile('.github/workflows/release-cycle-event.yml','utf8'));
+  const steps=workflow.jobs['release-coordinator'].steps;
+  const check=steps.findIndex(step=>step.run==='node scripts/release-cycle-event.mjs check-draft');
+  const save=steps.findIndex(step=>step.with?.path==='result.json');
+  assert.ok(save>=0 && check>save);
+  for(const selected of [false,true]) assert.throws(()=>checkDraftDelivery({status:'UNKNOWN',reason:'PUBLICATION_WRITE_UNRECONCILED',blockingCycleId:'pr-42'},selected),/PUBLICATION_WRITE_UNRECONCILED.*pr-42/);
+  assert.throws(()=>checkDraftDelivery({status:'WAIT',reason:'UNCONFIRMED'},true),/UNCONFIRMED/);
+  checkDraftDelivery({status:'WAIT',reason:'OFFICIAL_RELEASE_BUILD_EVENT_REQUIRED'},false);
+  checkDraftDelivery({status:'DRAFT_READY'},true);
+  checkDraftDelivery({status:'OBSERVED',reason:'FORMAL_RELEASES_VERIFIED'},true);
+});
 test('event key binds native identity independently of the controller revision',()=>{
   validateEvent(push(source),sha256([product.id,'push',source]));
   assert.throws(()=>validateEvent(push(later),sha256([product.id,'push',source])));

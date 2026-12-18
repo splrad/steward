@@ -69,12 +69,14 @@ jobs:
           path: state
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/controller/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           working_directory: controller
           install_args: --locked
           cache: false
@@ -123,12 +125,14 @@ jobs:
           path: state
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/controller/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           working_directory: controller
           install_args: --locked
           cache: false
@@ -200,12 +204,14 @@ jobs:
           path: state
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/controller/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           working_directory: controller
           install_args: --locked
           cache: false
@@ -347,12 +353,14 @@ jobs:
           path: state
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/controller/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           working_directory: controller
           install_args: --locked
           cache: false
@@ -505,12 +513,14 @@ jobs:
           path: state
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/controller/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           working_directory: controller
           install_args: --locked
           cache: false
@@ -676,12 +686,14 @@ jobs:
           path: state
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/controller/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           working_directory: controller
           install_args: --locked
           cache: false
@@ -1049,12 +1061,14 @@ jobs:
           path: state
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/controller/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           working_directory: controller
           install_args: --locked
           cache: false
@@ -1211,12 +1225,14 @@ jobs:
           path: state
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/controller/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: "1"
           MISE_NODE_COMPILE: "false"
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           working_directory: controller
           install_args: --locked
           cache: false

@@ -18,6 +18,20 @@
           "directory": ".safe-settings-code",
           "phase": "after-install",
           "sha256": "6ba93f29d30cfc270454892c8e07298214f3b27f0456103880abd07b2c8d290d"
+        },
+        {
+          "purpose": "Apply the reviewed content-bound upstream package lock exception",
+          "directory": ".safe-settings-code",
+          "phase": "after-install",
+          "sha256": "d60e2dd621e1bf6babaa8edccb14c25da82ca30100a185bbfd39284e69cff7c3",
+          "manifestSha256": "1afc2e99d94e5f809283720622ae5f1c5cbccf5039c2353a5096bae4d9538268"
+        },
+        {
+          "purpose": "Apply the reviewed content-bound upstream package lock exception",
+          "directory": ".safe-settings-code",
+          "phase": "after-install",
+          "sha256": "123702b0946aac9bd869e9aef364aba4159f3e5f3cc145e974fa1821f9e327f6",
+          "manifestSha256": "46d27cc9496b3cf71889f081706f593b4b51b69daaec5dba44e0a63bec1e223a"
         }
       ],
       "lockException": {
@@ -27,6 +41,6 @@
       }
     }
   ],
-  "osvImage": "ghcr.io/google/osv-scanner-action:v2.7.1@sha256:46564b2ffec78c2c668afbbb09ff1b6ed4605caeb27d02df9894809cb5b02653",
+  "osvImage": "ghcr.io/google/osv-scanner-action:v2.8.0@sha256:6a7368805ca08b2fdc43e697d88c3adee761993d016fd060ac363b75359099b8",
   "lifecycleSamples": []
 }

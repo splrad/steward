@@ -4,6 +4,8 @@ SPLRAD Steward 是组织的共享自动化服务，不是通用的 GitHub 自动
 
 修改代码前，请阅读受影响的配置、Schema、工作流和测试。项目专用行为应保留在仓库配置中，不要在中央工作流中加入临时判断。
 
+组织定时任务和面向维护者的时间说明统一使用北京时间（UTC+8）。配置支持 IANA 时区时，显式填写 `Asia/Shanghai`。
+
 ## 本地环境与检查
 
 Steward 使用 `mise.toml`、`mise.lock` 及 `.mise/locks/` 统一管理 Node.js、npm 和验证工具。
@@ -11,7 +13,13 @@ Steward 使用 `mise.toml`、`mise.lock` 及 `.mise/locks/` 统一管理 Node.js
 ```powershell
 $env:MISE_SAFE = '1'
 $env:MISE_NODE_COMPILE = 'false'
-mise install --locked
+# 在已核验的 Steward 检出中安装；配置只对本次安装进程生效。
+pwsh -NoProfile -Command {
+    $env:MISE_GLOBAL_CONFIG_FILE = (Resolve-Path -LiteralPath mise.toml).Path
+    $env:MISE_LOCKED_VERIFY_PROVENANCE = '1'
+    mise install --locked
+    exit $LASTEXITCODE
+}
 if ($LASTEXITCODE -ne 0) { throw '工具安装失败' }
 mise exec -- npm ci --ignore-scripts
 if ($LASTEXITCODE -ne 0) { throw '依赖安装失败' }
@@ -21,11 +29,17 @@ mise exec -- npm run verify
 if ($LASTEXITCODE -ne 0) { throw '验证失败' }
 ```
 
+中央工作流安装工具时，将当次受审 Steward 检出的 `mise.toml` 通过步骤级 `MISE_GLOBAL_CONFIG_FILE` 提供给 mise，并开启 `MISE_SAFE` 和 `MISE_LOCKED_VERIFY_PROVENANCE`。这样下载地址、摘要和已登记的来源证明来自同一份 `mise.lock`；即使发布方为同一版本重新打包，原运行仍可使用锁中记录且仍可获取的构建。组织验证使用 `policy`，产品发布使用已选定的 `controller`。候选仓库的工具配置继续在单独的检查中处理。工具更新通过依赖更新 PR 递交新的构建记录。
+
 `npm run verify` 会运行仓库测试、类型检查、配置验证、生成文件验证和工作流验证。针对性改动可以只运行相关检查，但要在 Pull Request 中说明未运行的项目。
 
 修改 `packages/runner/src/index.ts` 或其依赖后，必须重建已提交的运行时文件。运行 `npm run build`，再确认 `npm run verify:dist` 通过。
 
 `verify:dist` 重建并逐字节比较 `packages/runner/dist/index.js`，结果须对应当前目标提交。产物一致性、行为、权限和配置分别验证。
+
+本仓依赖 PR 的原生源码 CI 在隔离的 PR 作业中重建 runner。仅当 `index.js` 与提交内容有差异时，Linux 作业保存重建文件并保留验证失败。Worker 将机器人分支的失败运行通知默认分支的 `dependency-runner.yml`。接收方核对 PR、改动范围、运行、attempt 和产物摘要，仅将该文件回写到预期 head。新提交重新走双平台源码验证。
+
+Renovate 在 `config/github-api.json` 更新 GitHub REST API 日期。runner 从所用控制器提交读取该文件，Worker 在构建时读取，模型作业使用控制器派发时传入的日期。仅变更日期时无需重建已提交的 runner 文件。升级前仍须核对 GitHub 公告中的响应字段变化，并通过 runner、Worker 和模型派发契约测试。
 
 ## GitHub Actions 锁文件
 

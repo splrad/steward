@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -45,5 +46,7 @@ if($LASTEXITCODE -ne 0) { throw 'Fixture build failed' }
     expect(await git('rev-parse', 'HEAD')).toBe(sourceSha);
     expect(await git('status', '--porcelain')).toBe('');
     expect(() => assertBuildDirectoriesSeparate(source, join(source, 'overwrite'))).toThrow();
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally {
+    await rm(root, temporaryDirectoryCleanup);
+  }
 }, 120_000);

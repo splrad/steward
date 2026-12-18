@@ -2,12 +2,14 @@
 import os
 import shutil
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
+
 from unittest.mock import patch
 
 import yaml
+
+from fixture_tempdir import FixtureTemporaryDirectory
 import copier_bridge as bridge
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +24,7 @@ def make_legacy_configuration(directory):
 
 class CopierTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='steward-copier-test-')
+        self.temp = FixtureTemporaryDirectory(prefix='steward-copier-test-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.central, self.product = self.root / 'central', self.root / 'product'
@@ -45,7 +47,6 @@ class CopierTests(unittest.TestCase):
 
     def tearDown(self):
         self.transport.stop()
-        self.temp.cleanup()
 
     def git(self, cwd, *args):
         return subprocess.check_output(['git', '-c', 'core.hooksPath=', '-c', 'core.autocrlf=false', *args], cwd=cwd, stderr=subprocess.PIPE).decode().strip()
@@ -242,6 +243,12 @@ class CopierTests(unittest.TestCase):
         self.commit(self.product, 'Adopt historical template')
         document = self.product / path
         original = document.read_bytes()
+        title_path = '.github/workflows/pr-title.yml'
+        title_workflow = self.product / title_path
+        original_title = title_workflow.read_bytes()
+        reusable = b'pr-title-reusable.yml@'
+        old_ref = reusable + historic.encode()
+        self.assertIn(old_ref, original_title)
 
         config.write_bytes(retired)
         current = self.commit(self.central, 'Retire delivery of release copy')
@@ -275,7 +282,8 @@ class CopierTests(unittest.TestCase):
         self.assertIn(b'\r\n', document.read_bytes())
         self.assertEqual(self.git(self.product, 'status', '--porcelain'), '')
         result = bridge.render(self.central, self.product, current, 'update')
-        self.assertEqual(result['paths'], ['.copier-answers.yml', path])
+        self.assertEqual(result['paths'], ['.copier-answers.yml', path, title_path])
+        self.assertEqual(title_workflow.read_bytes(), original_title.replace(old_ref, reusable + current.encode()))
         self.assertFalse(document.exists())
         self.commit(self.product, 'Adopt template without release copy')
         self.assertEqual(bridge.render(self.central, self.product, current, 'update')['paths'], [])

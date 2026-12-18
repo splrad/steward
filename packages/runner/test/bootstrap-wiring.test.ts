@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {expect,it,vi} from 'vitest';
 import {GITHUB_API_VERSION} from '../../github/src/api-version.js';
 import {generateKeyPairSync} from 'node:crypto';
@@ -216,7 +217,7 @@ it('actual Git bootstrap archive initializes its protected state branch, reads b
     expect(await archiveBootstrap({...input,origin:'app',originCorrection:true},options)).toBe(corrected);
     expect(await git('rev-parse','refs/heads/develop')).toBe(first);
 
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },120000);
 
 it('repairs only a proven private completed archive origin and never recreates recovery or commits',async()=>{

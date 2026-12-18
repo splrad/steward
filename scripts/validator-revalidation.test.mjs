@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './test/temporary-directory.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {generateKeyPairSync} from 'node:crypto';
@@ -36,7 +37,11 @@ test('the shipped App bundle mints and revokes only the target repository revali
     assert.fail(path);
   });
   assert.equal(await app.forRepository(repo.id,async token=>token,'validator-revalidation'),'fixture-validator');
-  assert.deepEqual(scopes,[{repository_ids:[repo.id],permissions:{metadata:'read',pull_requests:'write',actions:'read'}}]);
+  assert.equal(await app.forRepository(repo.id,async token=>token,'dependency-branch'),'fixture-validator');
+  assert.deepEqual(scopes,[
+    {repository_ids:[repo.id],permissions:{metadata:'read',pull_requests:'write',actions:'read'}},
+    {repository_ids:[repo.id],permissions:{metadata:'read',contents:'write',pull_requests:'write'}},
+  ]);
   assert.equal(requests.at(-1),'DELETE /installation/token');
 });
 
@@ -146,6 +151,99 @@ test('keeps dependency updates open across retries and validates the synchronize
     assert.equal(pulls[1].run.head,f.pr.head.sha);
     assert.equal(pulls[1].run.job,810);
     assert.equal(f.pr.state,'open');
+    assert.deepEqual(f.changes,[]);
+  }
+});
+
+function comparison(method,url,current,ancestor,tip=head) {
+  if(method!=='GET')return null;
+  if(url===path+'/git/ref/heads/main')return {status:200,value:{ref:'refs/heads/main',object:{type:'commit',sha:current}}};
+  if(url===path+'/compare/'+current+'...'+tip+'?per_page=1')return {status:200,value:{
+    base_commit:{sha:current},merge_base_commit:{sha:ancestor}}};
+  return null;
+}
+
+test('refreshes only the bound bot branch and accepts the new native run after a lost response',async()=>{
+  for(const [id,prefix] of [[49699333,'dependabot/'],[29139614,'renovate/']]){
+    const f=fixture(),next='e'.repeat(40),writes=[];
+    f.pr.user={id};
+    f.pr.head.ref=prefix+'dependency-update';
+    f.runtime.now=1_000_000;
+    let message='update';
+    f.io.withBranchWriter=operation=>operation({
+      request:async(method,path)=>{
+        const compared=comparison(method,path,previous,previous,f.pr.head.sha);
+        if(compared)return compared;
+        assert.equal(method,'GET');
+        assert.ok(path.endsWith('/commits/'+f.pr.head.sha));
+        return {status:200,value:{sha:f.pr.head.sha,commit:{message},author:{id:bot}}};
+      },
+      graphql:async(_query,{input})=>{
+        assert.deepEqual(input.branch,{repositoryNameWithOwner:repo.full_name,branchName:f.pr.head.ref});
+        assert.equal(input.expectedHeadOid,head);
+        assert.deepEqual(input.fileChanges,{});
+        writes.push(input);
+        message=input.message.headline;
+        f.pr.head.sha=next;
+        throw Error('lost write response');
+      },
+    });
+    await assert.rejects(f.run(),/PULLS_PENDING/);
+    await f.run();
+    f.runtime.now+=150_000;
+    await f.run();
+    assert.equal(writes.length,1);
+    f.addRun(88,validator,'completed','success');
+    assert.equal((await f.run()).pulls.at(-1).status,'success');
+    assert.deepEqual(f.changes,[]);
+  }
+});
+
+test('uses the live base for dependency updates even with loose required checks',async()=>{
+  for(const mergeState of ['behind','blocked','clean']){
+    const f=fixture(),updates=[],current='d'.repeat(40);
+    f.pr.user={id:49699333};
+    f.pr.head.ref='dependabot/npm';
+    f.pr.base.sha=previous;
+    f.pr.mergeable_state=mergeState;
+    f.io.withBranchWriter=operation=>operation({request:async(method,url,body)=>{
+      const compared=comparison(method,url,current,previous);
+      if(compared)return compared;
+      updates.push({method,url,body});
+      return {status:202};
+    }});
+    assert.equal((await f.run()).pulls[0].reason,'synchronize');
+    await f.run();
+    assert.deepEqual(updates,[{method:'PUT',url:path+'/pulls/32/update-branch',body:{expected_head_sha:head}}]);
+    assert.deepEqual(f.changes,[]);
+  }
+});
+
+test('an unreadable live base or comparison never triggers a commit or update',async()=>{
+  for(const bad of ['ref','comparison']){
+    const f=fixture(),writes=[];
+    f.pr.user={id:49699333};
+    f.pr.head.ref='dependabot/npm';
+    f.io.withBranchWriter=operation=>operation({request:async(method,url)=>{
+      if(method!=='GET')writes.push(method);
+      if(bad==='ref'||url.includes('/compare/'))return {status:404};
+      return comparison(method,url,previous,previous);
+    },graphql:async()=>writes.push('commit')});
+    await assert.rejects(f.run(),/PULLS_PENDING/);
+    assert.deepEqual(writes,[]);
+  }
+});
+
+test('leaves a fork, draft, merge queue and an existing validator run alone',async()=>{
+  for(const kind of ['fork','draft','queue','run']){
+    const f=fixture();
+    f.pr.user={id:49699333};
+    f.pr.head.ref='dependabot/npm';
+    if(kind==='fork')f.pr.head.repo={...repo,id:45};
+    if(kind==='draft')f.pr.draft=true;
+    if(kind==='queue')f.runtime.mergeQueue=true;
+    if(kind==='run')f.addRun(91,validator,'in_progress',null);
+    await f.run();
     assert.deepEqual(f.changes,[]);
   }
 });
@@ -378,7 +476,7 @@ test('does not transfer an App reopen to a different PR source at the same SHA',
 
 test('validator compares the exact local execution graph in both trees and accepts a newer protected data source',async t=>{
   const directory=await mkdtemp(join(tmpdir(),'steward-validator-'));
-  t.after(()=>rm(directory,{recursive:true,force:true}));
+  t.after(()=>rm(directory, temporaryDirectoryCleanup));
   const git=(...args)=>execFileSync('git',['-c','core.hooksPath=','-c','core.autocrlf=false',...args],{cwd:directory,windowsHide:true,encoding:'utf8'}).trim();
   const file=async(path,bytes)=>{const target=join(directory,path);await mkdir(dirname(target),{recursive:true});await writeFile(target,bytes);};
   const commit=()=>{git('add','-A');git('commit','-qm','fixture');return git('rev-parse','HEAD');};

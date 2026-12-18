@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { expect, it } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -41,7 +42,7 @@ it('actual Git persists quality intent/results, preserves another PR, rejects fo
     const recovered=await readReleaseRecords({directory:remote,targetRef:'steward/governance-state',repositoryId:12});
     expect(recovered.currentPaths).not.toContain('quality/1.json');expect(recovered.domainRecords.find((r:any)=>r.path==='quality/1.json').content).toBe(intent);
     expect((await git(remote,'log','-1','--format=%B')).match(/Signed-off-by: Fixture <fixture@example.invalid>/g)).toHaveLength(1);
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },120000);
 
 it('compacts only durable refusals while each refusal remains readable in actual fast-forward Git history',async()=>{
@@ -69,5 +70,5 @@ it('compacts only durable refusals while each refusal remains readable in actual
     const commits=(await git('log','steward/governance-state','--format=%H','--','quality/1.json')).split('\n'),observed=new Set<string>();
     for(const commit of commits){const old=JSON.parse(await git('show',commit+':quality/1.json'));for(const entry of Object.values(old.entries) as any[])for(const attempt of entry.attempts)if(attempt.status==='WAIT_AUTH')observed.add(attempt.startedAt);}
     expect(observed.size).toBe(4);expect(commits.length).toBeGreaterThanOrEqual(8);
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },120000);

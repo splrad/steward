@@ -9,7 +9,7 @@ import {assert} from './private-dependency-policy.mjs';
 
 const filterKeys = ['MISE_ENABLE_TOOLS', 'MISE_DISABLE_TOOLS'];
 const miseAction = /^jdx\/mise-action@[a-f0-9]{40}$/;
-const callsNpm = step => typeof step.run === 'string' && /\bnpm\b/i.test(step.run);
+export const callsNpm = step => typeof step.run === 'string' && /\bnpm\b/i.test(step.run);
 const when = step => String(step.if ?? 'success()').trim().replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/,'$1');
 
 function directNpm(run) {
@@ -101,7 +101,10 @@ function runnableLock(config, lock, node, npm, graph) {
 }
 
 export function syncMiseProfile(bytes, contract = {}) {
-  const doc = YAML.parse(bytes.toString());
+  return syncMiseDocument(YAML.parse(bytes.toString()), contract);
+}
+
+export function syncMiseDocument(doc, contract) {
   const setups = Object.values(doc.jobs ?? {}).flatMap(job =>
     (job.steps ?? []).filter(step => miseAction.test(step.uses ?? '')).map(step => ({job, step})));
   assert(setups.length === 1, 'MISE_RUNTIME_REQUIRED');

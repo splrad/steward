@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './test/temporary-directory.ts';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -242,7 +243,7 @@ test('the product entry selects the new promotion and recovers the previous run 
   };
   async function runner(runId,attempt,extra={}) {
     const dir=await mkdtemp(join(tmpdir(),'product-controller-'));
-    t.after(()=>rm(dir,{recursive:true,force:true}));
+    t.after(()=>rm(dir, temporaryDirectoryCleanup));
     const out=join(dir,'outputs');
     await lockProductController({RUNNER_TEMP:dir,GITHUB_OUTPUT:out,GITHUB_REPOSITORY:'splrad/LayerScape',
       GITHUB_REPOSITORY_ID:'1187527897',GITHUB_RUN_ID:runId,GITHUB_RUN_ATTEMPT:attempt,GITHUB_SHA:sha(100),...extra},command,async (_env,run)=>{

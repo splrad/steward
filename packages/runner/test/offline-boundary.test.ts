@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { request } from 'node:https';
@@ -18,7 +19,7 @@ it('limits Git symlink fixture plumbing to the registered temporary repository a
     expect(offlineProcessArguments('git',['update-index','--index-info'],{cwd:root})).toBeNull();
     expect(offlineProcessArguments('git',[...args,'--add'],{cwd:root})).toBeNull();
     expect(offlineProcessArguments('git',['fetch','https://example.invalid/repo'],{cwd:root})).toBeNull();
-  } finally { rmSync(root,{recursive:true,force:true}); }
+  } finally { rmSync(root, temporaryDirectoryCleanup); }
 });
 
 it('rejects an unregistered HTTP request before transport', () => {

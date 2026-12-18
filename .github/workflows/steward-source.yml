@@ -9,8 +9,11 @@ permissions:
   contents: read
 jobs:
   plan:
+    permissions:
+      contents: read
+      checks: read
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch)
-    runs-on: &linux-runner ubuntu-26.04
+    runs-on: &linux-runner ubuntu-latest
     timeout-minutes: 10
     outputs:
       profile: ${{ steps.select.outputs.profile }}
@@ -29,6 +32,43 @@ jobs:
           path: target
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify a changed GitHub REST version against a real check run
+        if: github.event_name == 'pull_request'
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          import json
+          import os
+          from datetime import date
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+
+          def version(tree):
+              return json.loads(Path(tree, "config/github-api.json").read_text())["version"]
+
+          candidate = version("target")
+          if candidate == version("policy"):
+              raise SystemExit(0)
+          if date.fromisoformat(candidate).isoformat() != candidate:
+              raise ValueError("Invalid GitHub REST API date")
+
+          root = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}"
+          def read(path):
+              request = Request(root + path, headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                                "X-GitHub-Api-Version": candidate, "Accept": "application/vnd.github+json"})
+              with urlopen(request, timeout=30) as response:
+                  if response.headers.get("X-GitHub-Api-Version-Selected") != candidate:
+                      raise ValueError("GitHub did not select the requested API version")
+                  return json.load(response)
+
+          check_id = read(f"/commits/{os.environ['BASE']}/check-runs?per_page=1")["check_runs"][0]["id"]
+          check = read(f"/check-runs/{int(check_id)}")
+          if (check["id"] != check_id or not isinstance(check["app"]["id"], int) or
+              not isinstance(check["head_sha"], str) or not isinstance(check["name"], str) or
+              "external_id" not in check or "summary" not in check["output"]):
+              raise ValueError("GitHub check run lacks fields consumed by model jobs")
       - id: select
         shell: bash
         env:
@@ -106,34 +146,34 @@ jobs:
           path: target
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         env:
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           working_directory: policy
           install: false
           cache: false
           env: false
           persist_github_token: false
-      - name: Install the Python build selected by the trusted policy
+      - name: Install the toolchain selected by the trusted policy
         working-directory: policy
         shell: python
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/policy/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
+          MISE_PYTHON_GITHUB_ATTESTATIONS: '1'
         run: |
-          import json
           import os
           from pathlib import Path
           import re
           import subprocess
-          import tempfile
           import tomllib
 
-          # SAFE mode resolves project URLs independently. Two PBS releases can
-          # contain different builds of the same CPython patch version.
+          # Verify the trusted CPython supplier and provenance contract before installation.
           record, = tomllib.loads(Path('mise.lock').read_text(encoding='utf-8'))['tools']['python']
           version = record['version']
           platform, target = {
@@ -148,19 +188,6 @@ jobs:
                   and re.fullmatch(r'sha256:[0-9a-f]{64}', asset['checksum'])
                   and asset['provenance'] == 'github-attestations'):
               raise ValueError('Unsupported trusted CPython asset')
-          with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as temp:
-              root = Path(temp)
-              config = root / 'config.toml'
-              config.write_text('[tools]\npython = ' + json.dumps(version) + '\n', encoding='utf-8')
-              lock = ['[[tools.python]]', 'version = ' + json.dumps(version), 'backend = "core:python"',
-                      'specifiers = [' + json.dumps(version) + ']', '[tools.python."platforms.' + platform + '"]']
-              lock.extend(key + ' = ' + json.dumps(asset[key]) for key in ('url', 'checksum', 'provenance'))
-              (root / 'mise.lock').write_text('\n'.join(lock) + '\n', encoding='utf-8')
-              isolated = dict(os.environ, MISE_GLOBAL_CONFIG_FILE=str(config), MISE_CONFIG_DIR=temp,
-                              MISE_ENABLE_TOOLS='python', MISE_LOCKED_VERIFY_PROVENANCE='1',
-                              MISE_PYTHON_GITHUB_ATTESTATIONS='1')
-              subprocess.run(['mise', 'install', '--locked'], cwd=temp, env=isolated, check=True)
-          # All other tools and the subsequent tests use the original policy checkout.
           subprocess.run(['mise', 'install', '--locked'], check=True)
       - name: Activate trusted policy tool paths
         working-directory: policy
@@ -197,6 +224,21 @@ jobs:
           suites=(packages/runner/test/{governance-promotion,build-environment,git-snapshot}.test.ts)
           for suite in "${suites[@]}"; do test -f "$suite"; done
           npm exec --offline -- vitest run "${suites[@]}"
+      - name: Verify the committed runner
+        id: dist
+        if: runner.os != 'Windows' || needs.plan.outputs.profile == 'full'
+        working-directory: target
+        env:
+          STEWARD_EXPORT_RUNNER: ${{ runner.os == 'Linux' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id && (github.event.pull_request.user.id == 49699333 || github.event.pull_request.user.id == 29139614) }}
+        run: npm run verify:dist
+      - name: Preserve the rebuilt dependency bundle
+        if: failure() && steps.dist.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runner-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dependency-bundle/index.js
+          if-no-files-found: error
+          retention-days: 1
       - name: Node tests and configuration
         id: full-tests
         if: runner.os != 'Windows' || needs.plan.outputs.profile == 'full'
@@ -207,10 +249,10 @@ jobs:
         shell: bash
         run: |
           python scripts/test/steward_ci_lock_test.py
+          python scripts/test/dependency_runner_test.py
           npm test
           npm run typecheck
           npm run verify:config -- --toolchain-root "$GITHUB_WORKSPACE/policy"
-          npm run verify:dist
       - name: Test template promotion with native Git
         working-directory: target
         run: uv run --project tools/template --frozen python tools/template/test_promotion.py
@@ -246,7 +288,7 @@ jobs:
   result:
     needs: [plan, candidate, test]
     if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch))
-    runs-on: ubuntu-26.04
+    runs-on: *linux-runner
     timeout-minutes: 2
     steps:
       - name: Require successful execution of the selected suite

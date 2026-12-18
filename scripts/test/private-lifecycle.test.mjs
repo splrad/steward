@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
@@ -88,7 +89,7 @@ test('actual sample compiles, tests emitted application, checks types and verifi
   run(['scripts/verify.mjs','build']);run(['--test','acceptance-app.test.js']);run(['scripts/verify.mjs','types']);run(['scripts/verify.mjs','config']);run(['scripts/verify.mjs','dist']);
   await writeFile(join(directory,'dist/acceptance-app.js'),'corrupt');run(['scripts/verify.mjs','dist'],false);
   await writeFile(join(directory,'acceptance-app.js'),'/** @type {string} */ export const broken = 42;');run(['scripts/verify.mjs','types'],false);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
 test('only the trusted release reusable workflow is expanded; nested and unknown workflows fail',async()=>{
@@ -161,15 +162,16 @@ test('updater inputs are an exact optional pair, never a general governance admi
 async function sampleWithUpdaters(version){
  const files=await sample();
  for(const path of lifecycleUpdaters){
-  const name=['v1','v2','v3','v4'].includes(version)&&path==='.github/renovate.json'?`history/renovate-${version}-base.json`:path.split('/').at(-1);
+  let name=path.split('/').at(-1);
+  if(version!=='v6')name=name==='renovate.json'?`history/renovate-${version}-base.json`:'history/dependabot-v5-base.yml';
   files.set(path,await readFile(new URL('../../config/private-lifecycle/'+name,import.meta.url)));
  }
  for(const path of lifecycleWorkflows){const doc=YAML.parseDocument(files.get(path).toString());for(const [id,job] of Object.entries(doc.toJS().jobs))if(job.uses)doc.getIn(['jobs',id,'uses'],true).comment=' steward/validated-controller';files.set(path,Buffer.from(doc.toString()));}
  return files;
 }
 
-for(const baseVersion of ['v1','v2','v3','v4'])test(`updater migration accepts ${baseVersion} base and current v5 head`,async()=>{
- const base=await sampleWithUpdaters(baseVersion),head=await sampleWithUpdaters('v5');
+for(const baseVersion of ['v1','v2','v3','v4','v5'])test(`updater migration accepts ${baseVersion} base and current v6 head`,async()=>{
+ const base=await sampleWithUpdaters(baseVersion),head=await sampleWithUpdaters('v6');
  await assertLifecycleSnapshot(base,{side:'base',controllerSha:SHA});
  await assertLifecycleSnapshot(head,{side:'head',controllerSha:SHA});
  const current=JSON.parse(head.get('.github/renovate.json'));
@@ -179,9 +181,15 @@ for(const baseVersion of ['v1','v2','v3','v4'])test(`updater migration accepts $
  assert.equal(current.pinDigests,true);
 });
 
-for(const baseVersion of ['v1','v2','v3','v4'])for(const headVersion of ['v1','v2','v3','v4'])test(`updater migration rejects active ${headVersion} head from ${baseVersion} base`,async()=>{
+for(const baseVersion of ['v1','v2','v3','v4','v5'])for(const headVersion of ['v1','v2','v3','v4','v5'])test(`updater migration rejects active ${headVersion} head from ${baseVersion} base`,async()=>{
  await assertLifecycleSnapshot(await sampleWithUpdaters(baseVersion),{side:'base',controllerSha:SHA});
  await assert.rejects(assertLifecycleSnapshot(await sampleWithUpdaters(headVersion),{side:'head',controllerSha:SHA}),/UPDATER_CONTRACT/);
+});
+
+for(const path of lifecycleUpdaters)test(`migration requires the new timezone in ${path} on the head`,async()=>{
+ const head=await sampleWithUpdaters('v6'),previous=await sampleWithUpdaters('v5');
+ head.set(path,previous.get(path));
+ await assert.rejects(assertLifecycleSnapshot(head,{side:'head',controllerSha:SHA}),/UPDATER_CONTRACT/);
 });
 
 const updaterMutations={
@@ -192,7 +200,7 @@ const updaterMutations={
  workflowScope:doc=>{doc.packageRules[1].matchFileNames=['.github/workflows/*.yml'];},
  overrideOwner:doc=>{doc.packageRules[1].overridePackageName='https://github.com/other/steward.git';},
 };
-for(const [version,side] of [['v1','base'],['v2','base'],['v3','base'],['v4','base'],['v5','base'],['v5','head']])for(const [name,mutate] of Object.entries(updaterMutations)){
+for(const [version,side] of [['v1','base'],['v2','base'],['v3','base'],['v4','base'],['v5','base'],['v6','base'],['v6','head']])for(const [name,mutate] of Object.entries(updaterMutations)){
  test(`updater ${version} ${side} rejects unrelated ${name} changes`,async()=>{
   const files=await sampleWithUpdaters(version),doc=JSON.parse(files.get('.github/renovate.json'));
   mutate(doc);files.set('.github/renovate.json',Buffer.from(JSON.stringify(doc)));
@@ -284,13 +292,13 @@ test('configured updater requires the reusable controller named branch comment',
  test('native Chinese presentation is exact and preserves all non-presentation v2 fields',async()=>{
  const keys=['prBodyTemplate','prBodyColumns','prBodyHeadingDefinitions','prFooter'];
  const old=JSON.parse((await sampleWithUpdaters('v2')).get('.github/renovate.json'));
- const files=await sampleWithUpdaters('v5'),current=JSON.parse(files.get('.github/renovate.json'));
+ const files=await sampleWithUpdaters('v6'),current=JSON.parse(files.get('.github/renovate.json'));
  const central=JSON.parse(await readFile(new URL('../../.github/renovate.json',import.meta.url),'utf8'));
- assert.deepEqual(Object.fromEntries(Object.entries(current).filter(([key])=>!keys.includes(key))),old);
+ assert.deepEqual(Object.fromEntries(Object.entries(current).filter(([key])=>!keys.includes(key))),{...old,timezone:'Asia/Shanghai'});
  for(const key of keys)assert.deepEqual(current[key],central[key]);
  assert.equal(Object.hasOwn(current,'prHeader'),false);
  assert.equal(Object.hasOwn(central,'prHeader'),false);
- for(const side of ['base','head'])for(const version of side==='base'?['v1','v2','v3','v4','v5']:['v5']){
+ for(const side of ['base','head'])for(const version of side==='base'?['v1','v2','v3','v4','v5','v6']:['v6']){
   const changed=await sampleWithUpdaters(version),doc=JSON.parse(changed.get('.github/renovate.json'));
   doc.unknownPresentationOption=true;changed.set('.github/renovate.json',Buffer.from(JSON.stringify(doc)));
   await assert.rejects(assertLifecycleSnapshot(changed,{side,controllerSha:SHA}),/UPDATER_CONTRACT/);

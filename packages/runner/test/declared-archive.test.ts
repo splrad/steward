@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ beforeAll(async () => {
   const python = resolve('tools/template/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   await promisify(execFile)(python, ['-I', builder, root]);
 });
-afterAll(async () => { await rm(root, { recursive: true, force: true }); });
+afterAll(async () => { await rm(root, temporaryDirectoryCleanup); });
 
 it.each([
   ['cli.tar.gz', 'tar-gzip', true],

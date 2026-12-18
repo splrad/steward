@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
@@ -283,7 +284,7 @@ test('public registration preview compares a workflow-owned product against the 
     await writeFile(file,JSON.stringify({...legacy,release:null}));
     await assert.rejects(validate(approved),/VALIDATION_REGISTRATION_PREVIEW_SELECTION/);
   } finally {
-    await rm(workspace,{recursive:true,force:true});
+    await rm(workspace, temporaryDirectoryCleanup);
   }
 });
 

@@ -24,11 +24,11 @@ Node 使用官方发行清单/校验和及 security-wg 公告；mise 使用供�
 
 ## 固定临时锁例外
 
-仅 splrad/steward-settings 可采用已批准的 safe-settings 3.0.0 源码 `a9a1f366ad6a738b55682d346d94f8d6c4893b09` 临时锁修复。私仓保存单份 `safe-settings/upstream-package-lock.patch` 与 `safe-settings/upstream-lock-exception.json`，中央策略固定 manifest SHA-256。manifest 绑定官方源码、原锁、补丁及结果锁摘要，不复制完整依赖版本清单或上游源码。
+管理员仓的 `safe-settings/upstream-lock-exception.json` 和单份 `safe-settings/upstream-package-lock.patch` 共同描述临时修复。对 schema 2，中央批准记录在 `runtimePreparations` 中同时绑定 manifest 和安装准备脚本的 SHA-256。manifest 绑定官方仓库以及上游 package.json、原锁、补丁、有效锁的四个摘要。依赖变化需要重新审查，轮换时保留 base 和 head 各自需要的批准记录。
 
-检查分别从 base/head Git blob 取得两文件，以原始上游锁重建有效锁，再执行同一 OSV 清单对账和风险比较。Git 原生 patch 解析只接受一个 package-lock.json 文本目标；缺失配对、错误来源/摘要、额外目标、应用失败或结果摘要不符均阻断。两文件均不存在时继续扫描官方原锁；存在补丁而没有运行入口同样阻断。安装 workflow 校验同一 manifest、原锁、补丁和结果锁后才运行 npm ci --ignore-scripts；该步骤不接收治理 App 凭据。安装行为依旧由受保护 PR 审查确认，检查器不解释候选 shell。
+每次使用 schema 2 时，检查器读取实际 checkout 的完整 SHA 和同一 YAML 标量上的版本注释，在上游仓核验已发布的稳定 GitHub Release，并解析实际 tag 指向的 commit。受管工作流的 npm 入口为同一上游目录中的一次锁定安装和随后一次 full-sync。检查器核对安装命令、执行条件、工作目录及其前一步受审准备脚本，分别从准确的 base/head 重建并扫描有效锁。检查同时复用 mise 运行环境校验，拒绝改变安装行为的继承环境。正式源码根目录出现 .npmrc 或优先级更高的 npm-shrinkwrap.json 时，需重新审查安装输入。源码升级继续通过受保护 PR 审查。四项摘要一致的正式版本可以复用同一份补丁。旧 schema 1 只接受原有中央 manifest 摘要及其中的准确源码 SHA，以便验证迁移前的快照。
 
-SPLRAD 治理维护者负责跟踪上游正式修复并维护此临时例外。每次换源须重新审查，禁止静默重基；官方原锁消除对应风险且通过同等扫描和兼容测试后，在受审变更中移除补丁、安装步骤、中央专用配置及合同例外。低/中风险仍如实报告，不把 high/critical 清零称作零漏洞。
+正式同步使用受审 checkout 的完整 SHA，在安装前核对 manifest 和四项内容摘要。补丁必须只修改 package-lock.json。扫描失败、无法验证来源或任何摘要不符均阻断复用。维护者负责跟踪上游修复；官方原锁消除对应风险并通过扫描和兼容测试后，在受审变更中移除补丁、manifest、应用步骤及专用批准。没有锁例外文件时继续扫描原锁，低、中风险保留在报告中。
 
 Linux扫描容器保留cap-drop=ALL、no-new-privileges及只读输入/rootfs；专用输出目录设为0770，仅追加runner主组使固定镜像可写该目录。Windows沿用其原生挂载权限。工具失败在私有摘要记录退出码、signal、错误码及截断且去除已知凭据值的stderr，Docker另标记scanner/reporter入口；工具错误始终失败，不作为干净扫描。
 
@@ -45,3 +45,13 @@ Linux扫描容器保留cap-drop=ALL、no-new-privileges及只读输入/rootfs；
 Copier 文件继续匹配可信版本原文。发布 workflow 的结构必须与当前正式模板一致，中央 checkout 引用限当前可信控制器或其已验证祖先；第三方 Action 不接受替换。唯一允许的中央 product-release reusable workflow 从已验证祖先 Git 对象展开，其 Action 和 mise 声明纳入相同扫描；其他 reusable 或再次嵌套拒绝。Action 锁身份、tag/SHA、完整清单及在线 zizmor 检查保留；所有声明的 mise 版本另用供应商公告检查，缺失或不完整信息失败。源文件在原 Linux/Windows 低权限 job 中验证，不抑制 source job。样本复用中央已固定的 TypeScript 工具链编译 JS、执行编译产物行为测试、类型检查、配置一致性及重复构建产物比较；扫描 job 仍只读候选 blob、不执行样本代码。必需检查、权限和 Environment 不变。
 
 下列样本行为用于复核历史隔离证据。样本发布和分发 workflow、私有发行初始化及显式恢复均已退出线上验收。
+
+### 上游升级的锁补丁提案
+
+管理员仓 PR 切换正式版本并沿用旧例外时，Dependency review 先验证基底的补丁和实际安装步骤，再比较新版官方锁。依赖输入有变化时，私仓该次运行的 `private-dependency-evidence-<run>-<attempt>` 产物中，`lock-proposal/` 保存拟用的补丁、例外清单和 `review.json`。其中的 `oldStat`、`newStat` 及清单摘要供更新安装前校验，`preparation` 供中央 PR 审查。检查继续按已发布的批准记录判定。
+
+提案保留上游新增的包和已批准的修复。双方修改同一项时，只自动处理同一 registry 包、元数据一致、同一主版本内的明确版本递进。其他冲突需要人工核对。上游已完整覆盖旧修复时，`review-removal` 提醒维护者验证能否退役例外。
+
+维护者在管理员 PR 验证新锁的安装和兼容性。中央 PR 添加新批准记录后，等生效规则引用新验证器，再由管理员 PR 的依赖扫描核对基底和新锁。两个版本的批准记录在此期间都须可用。
+
+管理员 PR 删除旧例外时，检查器核对正式发布来源、安装流程和官方原锁，生成退役对照记录。新版原锁已覆盖旧补丁时可继续正常扫描和审查。若上游重构使自动对照无法确认覆盖，中央审查可在 `lockException.reviewedRemovals` 登记该次对照的三项摘要和上游提交（`previousManifestSha256`、`sourceSha`、`packageJsonSha256`、`originalLockSha256`）。每条记录仅适用于所列的一次转换。

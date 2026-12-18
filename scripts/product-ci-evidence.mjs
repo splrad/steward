@@ -3,6 +3,8 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 
+import apiVersion from '../config/github-api.json' with { type: 'json' };
+
 export const forkRunName='Product CI ${{ github.event.pull_request.number }} ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}';
 
 export function matchesRun(run,path,event,type) {
@@ -171,7 +173,7 @@ async function main(){
   const root=process.env.GITHUB_API_URL+'/repos/'+event.repository.full_name+'/';
   async function read(url){
     const response=await readEvidenceResponse(()=>fetch(url,{redirect:'error',headers:{Authorization:'Bearer '+process.env.GH_TOKEN,
-      Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}}),deadline);
+      Accept:'application/vnd.github+json','X-GitHub-Api-Version':apiVersion.version}}),deadline);
     if(!response.ok)throw Error('Product CI evidence HTTP '+response.status);
     return response.json();
   }

@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
-import {decodeCompletionArchive,reconcileCycleHistory,type CompletionArchive,type CycleCompletionFact,type CycleHistoryFact,type RepairDecisionFact} from '../../core/src/release-history.js';
+import {completionMatchesCycle,decodeCompletionArchive,reconcileCycleHistory,type CompletionArchive,type CycleCompletionFact,type CycleHistoryFact,type RepairDecisionFact} from '../../core/src/release-history.js';
 import {githubUnits,evaluateCompletion,type CycleRecord,type RepositoryRecord} from '../../core/src/release-observation.js';
+import {confirmsPublicationStart,validatePublication} from './release-publication.js';
 import {readCycleDelivery} from './release-pipeline.js';
 import {verifyExecutionSource} from './release-run.js';
 import {archiveFile,NativeEvidenceReader,EvidenceReadError,nativeRunFact,type EvidenceContext,type EvidenceTransport} from './native-release-evidence.js';
@@ -16,6 +17,47 @@ export function completionFile(value:CompletionArchive) {
   const content=JSON.stringify(value)+'\n',sha256=createHash('sha256').update(content).digest('hex');decodeCompletionArchive(Buffer.from(content));
   return {path:`evidence/completion/${sha256}.json`,content,sha256};
 }
+function archivedCompletion(record:ProtectedRecord, records:ProtectedRecord[], appBotId:number):CycleCompletionFact {
+  const value=decodeCompletionArchive(Buffer.from(JSON.stringify(record.value)));
+  if(completionFile(value).path!==record.path || value.source.units.some(unit=>unit.authorId!==appBotId)
+    || !/^[a-f0-9]{40}$/.test(record.commit)) throw Error('completion provenance');
+  const provenanceComplete=value.provenance.every(proof=>records.some(raw=>raw.path===proof.path && /^[a-f0-9]{40}$/.test(raw.commit)
+    && raw.content!==undefined && createHash('sha256').update(raw.content).digest('hex')===proof.digest));
+  return {cycleId:value.cycleId,source:value.source,observation:value.observation,kind:'historical',provenanceComplete};
+}
+
+/** A completed historical cycle can release its publication lock while its original proof still covers all known writes. */
+export function publicationAlreadyCompleted(context:EvidenceContext, records:ProtectedRecord[], publications:ProtectedRecord[]) {
+  const {cycle,repositoryId,appBotId}=context;
+  const record=records.find(item=>item.path===cycle.completedEvidencePath);
+  if(!record) return false;
+  let fact:CycleCompletionFact;
+  try {
+    fact=archivedCompletion(record,records,appBotId);
+    for(const publication of publications) validatePublication(context,publication);
+  }
+  catch { return false; } // The caller still reconciles this cycle against GitHub.
+  const observed=Date.parse(fact.observation.observedAt);
+  // A unit's completion archive may cite just one MATCH. Reconcile each individual
+  // start with its own latest terminal observation before releasing the shared gate.
+  const starts=publications.filter(record=>record.value.startEvidencePath===null);
+  if(publications.some(({value})=>value.startEvidencePath!==null && !starts.some(start=>start.path===value.startEvidencePath)))return false;
+  const settled=starts.every(start=>{
+    const writes=publications.filter(({value})=>value.startEvidencePath===start.path);
+    const latest=Math.max(...writes.map(({value})=>Date.parse(value.observedAt)));
+    return latest>=Date.parse(start.value.observedAt) && writes.filter(({value})=>Date.parse(value.observedAt)===latest).every(({value})=>
+      confirmsPublicationStart(start.value,value) && value.objects.length===start.value.targets.length
+      && start.value.targets.every((target:{unitId:string})=>value.objects.some((object:{unitId:string;releaseId:number;status:string})=>
+        object.unitId===target.unitId && object.status==='MATCH' && cycle.units.some(unit=>unit.id===object.unitId && unit.releaseId===object.releaseId))));
+  });
+  return settled && cycle.publications.every(item=>starts.some(({value})=>value.centralRun.id===item.centralRunId
+    && value.centralRun.runAttempt===item.centralRunAttempt && value.targets.some((target:{unitId:string})=>target.unitId===item.unitId)))
+    && fact.provenanceComplete && completionMatchesCycle(repositoryId,cycle,fact.source)
+    && publications.every(item=>Date.parse(item.value.observedAt)<=observed)
+    && cycle.publications.every(item=>Date.parse(item.observedAt)<=observed && Date.parse(item.firstSentAt)<=observed)
+    && evaluateCompletion(fact.source,fact.observation,fact.observation.observedAt).result==='PASS';
+}
+
 export async function verifyFrozenReceipts(context:EvidenceContext,records:ProtectedRecord[],io:EvidenceTransport,alreadyCompleted=false) {
   const {cycle}=context,reader=new NativeEvidenceReader(io,context.repository);
   const {delivery}=await readCycleDelivery(context,records,io);
@@ -109,11 +151,7 @@ export async function inspectCycleHistory(snapshot:HistorySnapshot,io:EvidenceTr
   }catch{complete=false;reasons.push('NATIVE_HISTORY_UNAVAILABLE');}
   for(const record of snapshot.domainRecords.filter(record=>record.path.startsWith('evidence/completion/'))) {
     try {
-      const value=decodeCompletionArchive(Buffer.from(JSON.stringify(record.value))),file=completionFile(value);
-      if(file.path!==record.path||value.source.units.some(unit=>unit.authorId!==snapshot.appBotId)||!/^[a-f0-9]{40}$/.test(record.commit))throw new Error('completion provenance');
-      const provenanceComplete=value.provenance.every(proof=>snapshot.domainRecords.some(raw=>raw.path===proof.path&&/^[a-f0-9]{40}$/.test(raw.commit)
-        &&raw.content!==undefined&&createHash('sha256').update(raw.content).digest('hex')===proof.digest));
-      completions.push({cycleId:value.cycleId,source:value.source,observation:value.observation,kind:'historical',provenanceComplete});
+      completions.push(archivedCompletion(record,snapshot.domainRecords,snapshot.appBotId));
     }catch{complete=false;reasons.push('COMPLETION_ARCHIVE_INVALID');}
   }
   if(handoff&&discovered.filter(fact=>fact.id===handoff.id&&fact.prNumber===handoff.prNumber&&fact.sourceSha===handoff.sourceSha).length!==1) {

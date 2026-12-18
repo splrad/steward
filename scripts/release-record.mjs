@@ -1,4 +1,5 @@
 import apiVersion from "../config/github-api.json" with { type: "json" };
+import { sanitizedFailure } from './workflow-diagnostic.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile, readFile, mkdir, lstat, readdir, realpath, open } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { Octokit } from '@octokit/rest';
 import { completeNativeRuleParameters } from './native-rule-parameters.mjs';
 import { githubUnits, decodeReleaseRecord, decodeStateFile, stateRecordOwner, assertRepositoryWrite, isolatedBuildEnvironment, decodeBuildJson, assertMaintenanceProgress, assertPagesProgress,
   inspectNativeCycle, recoverNativeCycle, archiveFile, nativeReadFile, nativeEvidenceTransport,
-  dispatchNativeRun, prepareBuildDispatch, defaultBuildWorkflow, dispatchWorkflow, encodeRepositoryPath, verifyDispatchWorkflow, inspectPublications, invokePublication, inspectCycleHistory, verifyFrozenReceipts, completionFile, decodeCompletionArchive, mergedBuildCycle,
+  dispatchNativeRun, prepareBuildDispatch, defaultBuildWorkflow, dispatchWorkflow, encodeRepositoryPath, verifyDispatchWorkflow, inspectPublications, invokePublication, inspectCycleHistory, verifyFrozenReceipts, completionFile, publicationAlreadyCompleted, decodeCompletionArchive, mergedBuildCycle,
   pipelinePreparePublication, readCycleDelivery, prepareNormalizedDelivery, NativeGitHubRelease, nativeGhCommand, nativeReleaseDownload, verifyOfficialPublicationProof, NativeEvidenceReader, nativeRunFact,
   publicationManifestDigest,sameWorkflowDelivery,prepareWorkflowChannelReceipts,selectWorkflowGithubDelivery,
   retainedChannelObservations, observeNativeChannels, readChannelSourceRejections, selectChannelDispatch, prepareChannelDispatch, channelTargetsDigest, verifyChannelResult, verifyContinuationReleases, evaluateCompletion } from '../packages/runner/dist/index.js';
@@ -528,9 +529,16 @@ export async function writeReleaseRecords(input,{token,beforePush}={}) {
           '-c','credential.helper=','-c','diff.external=','-c','commit.gpgsign=false','-c','core.longpaths=true','-c','protocol.allow=never','-c',local?'protocol.file.allow=always':'protocol.https.allow=always',...args],
           {cwd:directory,env,encoding:'buffer',maxBuffer:16*1024*1024,timeout:30_000,windowsHide:true});
         return {code:0,bytes:result.stdout};
-      } catch(error) { return {code:Number.isInteger(error.code)?error.code:null,bytes:Buffer.alloc(0)}; }
+      } catch(error) {
+        const failure=sanitizedFailure(`RELEASE_RECORD: Git operation unavailable (${args[0]})`,error,'git-'+args[0]);
+        return {code:Number.isInteger(error.code)?error.code:null,bytes:Buffer.alloc(0),failure};
+      }
     };
-    const required=async(...args)=>{const result=await git(...args);if(result.code!==0)fail(`Git operation unavailable (${args[0]})`);return result.bytes;};
+    const required=async(...args)=>{
+      const result=await git(...args);
+      if(result.code!==0)throw result.failure;
+      return result.bytes;
+    };
     const config=gitConfig(request);
     if(fresh) {
       await required('-c','init.templateDir=','init','--initial-branch=steward-record-write');
@@ -728,7 +736,7 @@ export async function writeReleaseRecords(input,{token,beforePush}={}) {
   } catch(error) {
     if(error instanceof Error && (/^RELEASE_RECORD:/.test(error.message) ||
       ['RELEASE_REPOSITORY_PAUSED','RELEASE_PAUSE_POLICY_UNAVAILABLE'].includes(error.message)))throw error;
-    throw new Error('RELEASE_RECORD: validation or local operation failed');
+    throw sanitizedFailure('RELEASE_RECORD: validation or local operation failed',error,'validate-state-write');
   } finally {
     busy.delete(directory);
     if(home)await rm(home,{recursive:true,force:true});
@@ -1117,7 +1125,7 @@ export async function publishNativeCycle(request,{token,io=nativeEvidenceTranspo
 export async function assertReleaseWriterProtection(repository,branch,io,{token,fetcher=fetch,readCentralMaintenanceRules}={}) {
   const build=/^steward\/build\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch)&&!branch.includes('..');
   if(!build&&branch!=='steward/release-state')fail('writer protection target');
-  const native=async path=>{const response=await io.request('GET',`/repos/${repository}${path?'/'+path:''}`);if(response.status!==200)fail('writer protection read unavailable');return JSON.parse(Buffer.from(response.bytes).toString('utf8'));};
+  const native=async path=>{const response=await io.request('GET',`/repos/${repository}${path?'/'+path:''}`);if(response.status!==200)throw Object.assign(new Error('RELEASE_RECORD: writer protection read unavailable'),{status:response.status});return JSON.parse(Buffer.from(response.bytes).toString('utf8'));};
   const rules=[];
   for(let page=1;;page++) {
     if(page>10000)fail('writer protection pagination');
@@ -1288,13 +1296,15 @@ export async function releaseCommand(command,request,{token,io=nativeEvidenceTra
       if(other.officialRelease&&draftReadyResult(snapshot,other))continue;
       const records=snapshot.domainRecords.filter(record=>record.path.startsWith('evidence/publication/')&&record.value.cycleId===other.id);
       if(!other.publications.length&&!records.length)continue;
-      const facts=await inspectPublications({repository:request.repository,repositoryId:request.repositoryId,appBotId:request.appBotId,cycle:other},records,io,centralIo,now());
-      if(!facts.native.complete||facts.missing.length)return {status:'UNKNOWN',reason:'PUBLICATION_WRITE_UNRECONCILED',publishInvoked:false};
+      const context={repository:request.repository,repositoryId:request.repositoryId,appBotId:request.appBotId,cycle:other};
+      if(publicationAlreadyCompleted(context,snapshot.domainRecords,records))continue;
+      const facts=await inspectPublications(context,records,io,centralIo,now());
+      if(!facts.native.complete||facts.missing.length)return {status:'UNKNOWN',reason:'PUBLICATION_WRITE_UNRECONCILED',blockingCycleId:other.id,publishInvoked:false};
       if(facts.native.attempts.some(item=>item.status!=='completed'&&item.invocations.some(inv=>inv.evidence.outcome!=='EFFECT_CONFIRMED')))
         return wait('PUBLICATION_IN_FLIGHT');
       const outcomes=[...facts.native.attempts,...(facts.archived??[]).map(item=>item.attempt)].flatMap(item=>item.invocations.map(inv=>inv.evidence.outcome));
       if(outcomes.some(value=>value===null||value==='UNKNOWN'||value==='FACT_CONFLICT'))
-        return {status:'UNKNOWN',reason:'PUBLICATION_WRITE_UNRECONCILED',publishInvoked:false};
+        return {status:'UNKNOWN',reason:'PUBLICATION_WRITE_UNRECONCILED',blockingCycleId:other.id,publishInvoked:false};
 
     }
 

@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {expect,it,vi} from 'vitest';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -336,8 +337,28 @@ it('wires trusted native validation and serialized promotion without upstream ar
   }
   const promote=YAML.parse(await readFile('.github/workflows/governance-promotion.yml','utf8')),bootstrap=YAML.parse(await readFile('.github/workflows/sync-managed.yml','utf8'));
   expect(promote.on.workflow_run).toEqual({workflows:['SPLRAD Steward / Native Validation'],types:['completed'],branches:['main']});
-  expect(promote.on.schedule).toEqual([{cron:'37 1 * * *'}]);expect(promote.jobs.promote.concurrency).toEqual(bootstrap.jobs.bootstrap.concurrency);
-  expect(JSON.stringify(promote)).not.toMatch(/download-artifact|actions\/cache/);
+  expect(promote.on.schedule).toEqual([{cron:'37 9 * * *',timezone:'Asia/Shanghai'}]);expect(promote.jobs.promote.concurrency).toEqual(bootstrap.jobs.bootstrap.concurrency);
+  expect(JSON.stringify(promote)).not.toMatch(/actions\/cache/);
+  const receivers = [];
+  for (const [name, job] of Object.entries(promote.jobs) as [string, any][]) {
+    for (const step of job.steps) {
+      if (!step.uses?.startsWith('actions/download-artifact@')) continue;
+      receivers.push(name);
+      expect(step.with).toEqual({'artifact-ids':'${{ needs.worker-build.outputs.artifact }}',
+        path:'${{ runner.temp }}/promoted-worker','merge-multiple':true,'digest-mismatch':'error'});
+    }
+  }
+  expect(receivers.sort()).toEqual(['worker-observe','worker-production']);
+  const build = promote.jobs['worker-build'], observe = promote.jobs['worker-observe'], deploy = promote.jobs['worker-production'];
+  expect(build.needs).toBe('promote'); expect(build.if).toBe("needs.promote.outputs.eligible == 'true'");
+  expect(build.environment).toBeUndefined(); expect(observe.environment.name).toBe('steward-production-observer');
+  expect(deploy.needs).toEqual(['worker-build','worker-observe']);
+  expect(deploy.if).toBe("needs.worker-observe.outputs.changed == 'true'");
+  expect(deploy.environment.name).toBe('steward-automation');
+  expect(observe.outputs.allocation).toBe('${{ steps.compare.outputs.allocation }}');
+  expect(deploy.steps.at(-1).env.STEWARD_OBSERVED_ALLOCATION).toBe('${{ needs.worker-observe.outputs.allocation }}');
+  expect(deploy.concurrency).toMatchObject({group:'steward-production-worker-release','cancel-in-progress':false});
+  expect(deploy.steps.at(-1).env.CLOUDFLARE_API_TOKEN).toBe('${{ secrets.CLOUDFLARE_WORKER_DEPLOY_TOKEN }}');
   expect(promote.jobs.promote.steps.filter((s:any)=>s.env?.GOVERNANCE_APP_PRIVATE_KEY)).toHaveLength(1);
   const preflight=promote.jobs.promote.steps.find((s:any)=>s.id==='source'),write=promote.jobs.promote.steps.find((s:any)=>s.env?.GOVERNANCE_APP_PRIVATE_KEY);
   expect(preflight.run).toBe('node scripts/governance-promotion.mjs --check-source');
@@ -396,7 +417,7 @@ it.each(['eligible','failed','moved','private-key','forged-preflight','transient
     }
     expect(await readFile(env.GITHUB_OUTPUT,'utf8')).toBe(`eligible=${mode==='eligible'||mode==='transient'}\n`);
     expect(JSON.parse(await readFile(join(directory,'source-preflight.json'),'utf8'))).toEqual(result);
-  }finally{await rm(directory,{recursive:true,force:true});}
+  }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 it('preserves failed HTTP status at both controller protection and validator read boundaries',async()=>{
   const {assertSourceProtection}=await import(pathToFileURL(resolve('scripts/controller-source.mjs')).href);

@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {expect,it} from 'vitest';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -46,5 +47,5 @@ it('Pages reservations survive real Git cache loss, preserve another governance 
       const bad=structuredClone(claimed);mutate(bad);expect(()=>decodeStateFile(targetRef,path,Buffer.from(JSON.stringify(bad)),17)).toThrow();
     }
     expect(()=>decodeStateFile('steward/release-state',path,Buffer.from(JSON.stringify(claimed)),17)).toThrow();
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 },120000);

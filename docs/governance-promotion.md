@@ -10,11 +10,13 @@ workflow_run 只接收 main 分支事件，job 先筛选中央仓库的成功 ma
 
 提升与 bootstrap 共用 `steward-governance-mutation` 原生 job 并发组。每笔已通过当前主线验证的晋级都可以推进 `steward/validated-controller`。组织默认分支规则集 18883080 中的 Native Validation 保留既有不可变 SHA，直到可信工作流或其策略源码、执行依赖及工具锁发生变化。比较以规则当前生效的 SHA 为起点，检查 Git 路径、模式与对象，并遍历两端实际调用的本地工作流、Action、脚本和策略输入。目标仓工作区路径、从已批准标签加载的模板快照和 Worker 独立锁属于各自原有的验证链。
 
+批量合并时，若上一张 PR 修改了上述验证器输入，先等该次 Governance Promotion 完成，从目标分支生效规则回读新的工作流 SHA，再同步下一张 PR。CI 汇总已通过但来源仍是旧 SHA 时，按补验记录处理；已经绑定新 SHA 的运行继续等待原结果。
+
 每次写入前复核 main、controller 来源保护与规则集的非 SHA 字段。模板标签、控制器引用与唤醒步骤复读实际生效的验证器 SHA。其中的安全政策模板与私仓产品运行时从另行保护的 controller 祖先读取，验证器代码继续运行在规则所固定的提交。配置审批重跑先读取目标分支生效规则，再确认 GitHub 为该 Run 记录的工作流文件来源及 PR head。
 
 其他规则与未知字段取自写前最新的完整读取。证据保存完整写前、写后对象。原生 PUT 没有 CAS 保证。丢失响应时先回读，已采用目标 SHA 即成功，仍为旧值才可重试，出现第三个 SHA 时停止。
 
-切换 pin 前，治理 App 以独立的 Actions Variables 权限将补验意图写到私有的 `splrad/steward-settings`。切换完成后只盘点受这套规则约束的开放 PR。已有该 pin 的原生 Run 时，按准确 head、工作流来源、Run、attempt 和汇总 job 记录实际状态。缺少 Run 时，现有 Steward App 用仅限目标仓的 PR 权限执行原生关闭和重开，GitHub 据 reopened 事件运行必需工作流。Dependabot 和 Renovate 创建的 PR 按 GitHub 作者 ID 识别。缺少新验证器的运行时，PR 保持开放，补验记录为 `dependency-managed`。机器人更新分支或维护者同步基底后，补验按新提交与生效验证器核验原生运行；等待期间，合并仍须满足组织必需检查。草稿、发行候选、自动合并和合并队列保留待办。补验通过已有 GitHub App 安装完成，使用已登记的 `steward-automation/STEWARD_APP_PRIVATE_KEY`。
+切换 pin 前，治理 App 以独立的 Actions Variables 权限将补验意图写到私有的 `splrad/steward-settings`。切换完成后只盘点受这套规则约束的开放 PR。已有该 pin 的原生 Run 时，按准确 head、工作流来源、Run、attempt 和汇总 job 记录实际状态。缺少 Run 时，现有 Steward App 用仅限目标仓的 PR 权限执行原生关闭和重开，GitHub 据 reopened 事件运行必需工作流。Dependabot 和 Renovate 创建的 PR 按 GitHub 作者 ID 识别。同仓机器人的依赖分支缺少新验证器运行时，App 保持 PR 开放。补验缺少对应运行时，读取目标分支当前提交并与 PR head 核对共同祖先。head 未包含目标提交时使用 GitHub 的分支同步；基底已同步时，仅对复核过的 head 提交文件内容不变的验证请求。提交消息记录生效验证器的 SHA，原生运行尚未出现或写入回执丢失时可以识别已触发的请求。fork 和其他非机器人命名空间保持等待。草稿、发行候选、自动合并和合并队列保留待办。补验通过已有 GitHub App 安装完成，使用已登记的 `steward-automation/STEWARD_APP_PRIVATE_KEY`。
 
 GitHub 在 PR 有合并冲突时不会启动 `pull_request` 工作流。补验在关闭前重新确认 GitHub 报告的合并状态。合并冲突、落后基底或合并状态待计算时，保留 PR 和等待原因。落后 PR 的 reopened 事件可能继续携带旧基底，Native Validation 仍要求事件基底与同次 checkout 的目标分支一致。发生差异时，`VALIDATION_BASE_MOVED` 记录这两个提交。正常同步后按新 head 查找原生 Run。已经由 App 重开的同一 head 继续观察原生结果。
 
@@ -29,3 +31,5 @@ GitHub 在 PR 有合并冲突时不会启动 `pull_request` 工作流。补验�
 仓库在 `config/governance/controller-update-consumers.json` 登记。单仓回退通过受审配置中的 `rollbackSha` 指定已发布、支持该入口的完整提交；删除该字段后，新任务恢复跟随中央。既有周期保留原 SHA。产品构建命令、交付文件和本地工作流的修改照常走产品 PR，Copier 模板仍由产品仓审阅后采用。
 
 原生 Run 的证据产物含来源、规则前后状态和模板计划，不含令牌。故障恢复使用原 Run 重跑；旧 main 的运行只记录过期结果。每日补扫会重新查询当前 main 的原生验证结果。历史 SQL 保留在 [runtime](../packages/runtime/history/README.md)，不参与新入口的授权。
+
+控制器晋级后的 Worker 构建、生产比对、切流与应急操作见 [Worker 发布说明](../workers/steward/README.md)。作业跳过和失败重跑后的判定见[中央维护恢复](maintenance.md)。

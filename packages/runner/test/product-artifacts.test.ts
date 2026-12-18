@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, writeFile, readFile, rm, readdir, copyFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ import { productPipelineFixture } from './product-pipeline-fixture.js';
 import { fixtureNativePages } from './native-pagination-fixture.js';
 import * as downloads from '../src/native-artifact-download.js';
 const roots: string[] = [];
-afterEach(async () => { vi.restoreAllMocks(); for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.restoreAllMocks(); for (const root of roots.splice(0)) await rm(root, temporaryDirectoryCleanup); });
 async function fixture() {
   const f = productPipelineFixture(), admission = await pipelineIdentity(f.input, f.environment, f.gh, f.io);
   if (admission.status !== 'ADMITTED') throw new Error('fixture admission');

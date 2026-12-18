@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile} from 'node:fs/promises';
@@ -241,7 +242,7 @@ test('site build takes its output from the product and public deployment require
 });
 test('public deployment matches the authorized source and exact release unit',async t=>{
   const root=await mkdtemp(join(tmpdir(),'pages-authorization-'));
-  t.after(()=>rm(root,{recursive:true,force:true}));
+  t.after(()=>rm(root, temporaryDirectoryCleanup));
   const step=workflowDoc.jobs.select.steps.find(step=>step.id==='authorization');
   assert.deepEqual(step.env,{APPROVED_SOURCE:'${{ vars.STEWARD_DOCS_SOURCE }}',APPROVED_UNIT:'${{ vars.STEWARD_DOCS_UNIT }}'});
   const cases=[
@@ -262,7 +263,7 @@ test('public deployment matches the authorized source and exact release unit',as
 });
 test('only a nonempty site directory inside the checkout reaches the upload step', async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'pages-output-')));
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.after(() => rm(root, temporaryDirectoryCleanup));
   const workspace = join(root, 'checkout');
   const site = join(workspace, 'handbook', 'public files');
   const output = join(root, 'outputs');

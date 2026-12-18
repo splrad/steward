@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { registerOfflineFixtureRoot, permitOfflineScript } from './offline-fixtures.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -30,7 +31,7 @@ it('checks PE version and file type on either controller platform', async () => 
     await expect(check('product.dll','1.2.4')).rejects.toThrow('RN_DELIVERY_VERSION');
     await expect(check('product.exe','1.2.3')).rejects.toThrow('RN_DELIVERY_FORMAT');
     await expect(check('product.unknown','1.2.3')).rejects.toThrow('RN_DELIVERY_UNSUPPORTED');
-  } finally { await rm(root,{recursive:true,force:true}); }
+  } finally { await rm(root, temporaryDirectoryCleanup); }
 });
 
 describe.skipIf(process.platform !== 'win32')('native Windows versions and bounded archive inspection', () => {
@@ -55,7 +56,7 @@ Archive 'script.zip' 'run.ps1' ([Text.Encoding]::ASCII.GetBytes('exit 0'))
     permitOfflineScript(join(root, 'fixture.ps1'));
     await promisify(execFile)('pwsh', ['-NoProfile', '-File', join(root, 'fixture.ps1'), root], { env: isolatedBuildEnvironment(process.env, root), timeout: 30000, windowsHide: true });
   }, 30_000 + 30_000); // Bounded archive creation and a 30-second copy/completion margin.
-  afterAll(async () => { if (root && resolve(root).startsWith(join(resolve(tmpdir()), 'native-release-test-'))) await rm(root, { recursive: true }); });
+  afterAll(async () => { if (root && resolve(root).startsWith(join(resolve(tmpdir()), 'native-release-test-'))) await rm(root, { ...temporaryDirectoryCleanup, force: false }); });
   const inspect = () => nativeReleaseInspector(resolve('scripts/inspect-native-release.ps1'), root);
   it('reads the public PE version and each DLL inside the archive', async () => {
     expect(await inspect().inspectPath!(join(root, 'fixture.dll'))).toBe('1.2.3');
@@ -86,7 +87,7 @@ it('classifies invalid package metadata as deterministic but preserves missing-f
   await writeFile(path, '{"name":"pkg"}'); await expect(inspector.inspectPath!(path)).rejects.toBeInstanceOf(BuildContractError);
   await writeFile(path, '{bad'); await expect(inspector.inspectPath!(path)).rejects.toBeInstanceOf(BuildContractError);
   await expect(inspector.inspectPath!(join(root,'missing','package.json'))).rejects.toMatchObject({code:'ENOENT'});
- } finally { await rm(root, {recursive:true}); }
+ } finally { await rm(root, { ...temporaryDirectoryCleanup, force: false }); }
 });
 it('bounds package metadata even when the opened file grows after its size check', async () => {
  const root = await mkdtemp(join(tmpdir(), 'native-growing-metadata-'));
@@ -101,7 +102,7 @@ it('bounds package metadata even when the opened file grows after its size check
    return before;
   });
   await expect(nativeReleaseInspector('unused',root).inspectPath!(path)).rejects.toThrow('RN_BUILD_LIMIT');
- } finally { vi.restoreAllMocks(); await rm(root,{recursive:true}); }
+ } finally { vi.restoreAllMocks(); await rm(root, { ...temporaryDirectoryCleanup, force: false }); }
 });
 it.skipIf(process.platform !== 'win32')('classifies successful malformed output without treating an unknown process failure as deterministic', async () => {
  const root = await mkdtemp(join(tmpdir(), 'native-process-'));
@@ -114,5 +115,5 @@ it.skipIf(process.platform !== 'win32')('classifies successful malformed output 
   permitOfflineScript(script);
   const error = await nativeReleaseInspector(script, root).inspectPath!('fixture.zip').catch(e => e);
   expect(error).not.toBeInstanceOf(BuildContractError); expect(error.code).toBe(3);
- } finally { await rm(root, {recursive:true}); }
+ } finally { await rm(root, { ...temporaryDirectoryCleanup, force: false }); }
 }, 2 * nativeInspectionTimeoutMs + 30_000); // Both bounded inspections plus a 30-second cleanup margin.

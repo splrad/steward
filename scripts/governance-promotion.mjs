@@ -402,7 +402,11 @@ export async function main(env=process.env,transport=fetch) {
     let app;
     const reconcile=async(pending,journal,verify,draining=false)=>{
       app??=await stage('validator-app-identity',()=>nativeReleaseApp(env.STEWARD_APP_PRIVATE_KEY??'',transport));
-      const ioFor=(repoId,operation)=>app.forRepository(repoId,token=>operation(promotionIO(token,transport)),'validator-revalidation');
+      const ioFor=(repoId,operation)=>app.forRepository(repoId,token=>{
+        const reader=promotionIO(token,transport);
+        reader.withBranchWriter=work=>app.forRepository(repoId,writeToken=>work(promotionIO(writeToken,transport)),'dependency-branch');
+        return operation(reader);
+      },'validator-revalidation');
       await stage('journal-reconcile',()=>reconcileValidators(pending,app,ioFor,journal,verify,record,{draining}));
     };
     const beforeWrite=(previous,validator,verify)=>withJournal(async journal=>{

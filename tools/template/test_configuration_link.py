@@ -1,15 +1,16 @@
-import tempfile
 import unittest
 from pathlib import Path
 
+
 import yaml
 
+from fixture_tempdir import FixtureTemporaryDirectory
 from configuration_link import add_link
 
 
 class ConfigurationLinkTests(unittest.TestCase):
     def test_preserves_existing_form_blank_issue_policy_comments_and_contact(self):
-        with tempfile.TemporaryDirectory() as workspace:
+        with FixtureTemporaryDirectory() as workspace:
             root = Path(workspace)
             folder = root / '.github/ISSUE_TEMPLATE'
             folder.mkdir(parents=True)
@@ -36,6 +37,6 @@ class ConfigurationLinkTests(unittest.TestCase):
             self.assertEqual(form.read_bytes(), b'name: Report an issue\n')
 
     def test_organization_repository_does_not_install_an_org_wide_chooser(self):
-        with tempfile.TemporaryDirectory() as workspace:
+        with FixtureTemporaryDirectory() as workspace:
             add_link(workspace, 'splrad/.github')
             self.assertFalse((Path(workspace) / '.github/ISSUE_TEMPLATE/config.yml').exists())

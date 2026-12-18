@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {expect,it,vi} from 'vitest';
 import {mkdtemp,readFile,writeFile,mkdir,rm,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -36,7 +37,7 @@ it('accepts empty and populated repository sections without allowing the templat
     await writeFile(template,repository);
     await expect(assertRepositoryInstructions(root,bytes,{templateSource:true})).rejects.toThrow('INSTRUCTIONS_CARRIER_REQUIRES_MIGRATION');
     await expect(assertRepositoryInstructions(root,repository,{templateSource:true})).rejects.toThrow('INSTRUCTIONS_TEMPLATE_INVALID');
-  } finally { await rm(root,{recursive:true,force:true}); }
+  } finally { await rm(root, temporaryDirectoryCleanup); }
 });
 
 it('rejects malformed repository sections and requires an exact legacy approval during migration',async()=>{
@@ -64,7 +65,7 @@ it('rejects malformed repository sections and requires an exact legacy approval 
     const nextApproval=[{repositoryId:123,sha256:createHash('sha256').update(next).digest('hex')}];
     await writeFile(path,publicRules+'Reviewed public addition.\n'+rulesSection);
     await expect(assertRepositoryInstructions(root,bytes,{repositoryId:123,legacy:nextApproval})).resolves.toBeUndefined();
-  } finally { await rm(root,{recursive:true,force:true}); }
+  } finally { await rm(root, temporaryDirectoryCleanup); }
 });
 
 it('checks the raw committed file in CI even if the working copy has valid bytes',async()=>{
@@ -83,7 +84,7 @@ it('checks the raw committed file in CI even if the working copy has valid bytes
     await writeFile(path,bytes);
     await expect(assertRepositoryInstructions(root,bytes)).resolves.toBeUndefined();
     await expect(assertRepositoryInstructions(root,bytes,{head})).rejects.toThrow('INSTRUCTIONS_BYTES_DIFFER');
-  } finally { await rm(root,{recursive:true,force:true}); }
+  } finally { await rm(root, temporaryDirectoryCleanup); }
 });
 
 it.each(['missing','edited','crlf','bom','no-newline','extra-newline','directory','link','override','copilot','runtime'])('rejects incomplete or competing instruction carrier: %s',async kind=>{
@@ -101,7 +102,7 @@ it.each(['missing','edited','crlf','bom','no-newline','extra-newline','directory
     }
     await expect(assertRepositoryInstructions(root,bytes)).rejects.toThrow('INSTRUCTIONS_');
     if(kind==='runtime')expect(await readFile(join(root,'.github/instructions/runtime.instructions.md'),'utf8')).toBe('Human text\n');
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });
 it.each(['src/AGENTS.md','docs/AGENTS.override.md','.github/instructions/security.instructions.md','sub/.github/copilot-instructions.md'])('finds instruction carriers anywhere in the Git tree: %s',async path=>{
   const root=await mkdtemp(join(tmpdir(),'repository-instructions-'));registerOfflineFixtureRoot(root);
@@ -112,7 +113,7 @@ it.each(['src/AGENTS.md','docs/AGENTS.override.md','.github/instructions/securit
     execFileSync('git',['add','--',path],{cwd:root,windowsHide:true});
     await expect(assertRepositoryInstructions(root,bytes)).rejects.toThrow('INSTRUCTIONS_CARRIER_REQUIRES_MIGRATION');
     expect(await readFile(join(root,path),'utf8')).toBe('Retain human content\n');
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });
 it('accepts only the trusted repository and exact old bytes, then rejects them when compatibility closes',async()=>{
   const root=await mkdtemp(join(tmpdir(),'repository-instructions-'));registerOfflineFixtureRoot(root);
@@ -129,7 +130,7 @@ it('accepts only the trusted repository and exact old bytes, then rejects them w
     await expect(assertRepositoryInstructions(root,bytes,{repositoryId:123,legacy})).rejects.toThrow('INSTRUCTIONS_BYTES_DIFFER');
     await writeFile(join(root,'AGENTS.md'),bytes);
     await expect(assertRepositoryInstructions(root,bytes,{repositoryId:124,legacy})).resolves.toBeUndefined();
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });
 it('keeps formatting and extra-carrier rejection during exact legacy compatibility',async()=>{
   const root=await mkdtemp(join(tmpdir(),'repository-instructions-'));registerOfflineFixtureRoot(root);
@@ -140,7 +141,7 @@ it('keeps formatting and extra-carrier rejection during exact legacy compatibili
     await writeFile(join(root,'AGENTS.md'),bytes);await mkdir(join(root,'nested'));await writeFile(join(root,'nested/AGENTS.md'),bytes);
     execFileSync('git',['add','--','nested/AGENTS.md'],{cwd:root,windowsHide:true});
     await expect(assertRepositoryInstructions(root,bytes,{repositoryId:123,legacy:[{repositoryId:123,sha256:createHash('sha256').update(bytes).digest('hex')}]})).rejects.toThrow('INSTRUCTIONS_CARRIER_REQUIRES_MIGRATION');
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });
 it('allows only the trusted central template source and compares its complete bytes',async()=>{
   const root=await mkdtemp(join(tmpdir(),'repository-instructions-'));registerOfflineFixtureRoot(root);
@@ -152,7 +153,7 @@ it('allows only the trusted central template source and compares its complete by
     await expect(assertRepositoryInstructions(root,bytes,{templateSource:true})).resolves.toBeUndefined();
     await writeFile(join(root,'templates/repository/AGENTS.md'),'Candidate supplied template\n');
     await expect(assertRepositoryInstructions(root,bytes,{templateSource:true})).rejects.toThrow('INSTRUCTIONS_CARRIER_REQUIRES_MIGRATION');
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });
 it('requires the central template in the reviewed commit',async()=>{
   const root=await mkdtemp(join(tmpdir(),'repository-instructions-'));registerOfflineFixtureRoot(root);
@@ -176,7 +177,7 @@ it('requires the central template in the reviewed commit',async()=>{
     await expect(assertRepositoryInstructions(root,bytes,{head:missing})).resolves.toBeUndefined();
     await expect(assertRepositoryInstructions(root,bytes,{templateSource:true,head:missing}))
       .rejects.toThrow('INSTRUCTIONS_BYTES_DIFFER: '+template);
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });
 it('admits the next central template only through the earlier trusted repository/digest transition',async()=>{
   const root=await mkdtemp(join(tmpdir(),'repository-instructions-'));registerOfflineFixtureRoot(root);
@@ -203,7 +204,7 @@ it('admits the next central template only through the earlier trusted repository
     await expect(assertRepositoryInstructions(root,next,{repositoryId:123,legacy:[],templateSource:true})).resolves.toBeUndefined();
     await writeFile(template,current);
     await expect(assertRepositoryInstructions(root,next,{repositoryId:123,legacy:[],templateSource:true})).rejects.toThrow('INSTRUCTIONS_CARRIER_REQUIRES_MIGRATION');
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });
 it.each(['managed-sync','render-review-instructions'])('retired %s cannot reach credentials or transport',async command=>{
   const network=vi.fn(()=>{throw Error('No transport');});vi.stubGlobal('fetch',network);vi.stubEnv('STEWARD_APP_PRIVATE_KEY','');

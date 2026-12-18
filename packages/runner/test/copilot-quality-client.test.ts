@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import { copilotQualityClient } from '../src/copilot-quality-client.js';
 import { prepareQualitySource } from '../../core/src/quality-language-summary.js';
 import { permitOfflineScript, registerOfflineFixtureRoot } from './offline-fixtures.js';
 const roots:string[]=[];
-afterEach(async()=>{vi.unstubAllEnvs();for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{vi.unstubAllEnvs();for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 async function fixture(mode='ok') {
   const root=await mkdtemp(join(tmpdir(),'quality-child-fixture-'));roots.push(root);registerOfflineFixtureRoot(root);
   const directory=join(root,'tools/quality-language');await mkdir(directory,{recursive:true});const script=join(directory,'run.mjs');

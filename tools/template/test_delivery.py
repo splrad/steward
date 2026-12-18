@@ -4,13 +4,14 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 import unittest
 import yaml
 from pathlib import Path
+
 from unittest.mock import patch
 from urllib.parse import unquote, urlparse, parse_qs
 
+from fixture_tempdir import FixtureTemporaryDirectory
 import copier_bridge as bridge
 from delivery import deliver, NativeFailure, GitHubCLI, BRANCH, CENTRAL_ID
 from test_actions_lock import fixture_tool
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class DeliveryTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='template-delivery-fixture-')
+        self.temp = FixtureTemporaryDirectory(prefix='template-delivery-fixture-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.central = self.root/'central'; self.central.mkdir()
@@ -70,7 +71,7 @@ class DeliveryTests(unittest.TestCase):
         kwargs.setdefault('lock_runner', fixture_tool)
         return deliver(self.request,self.api,self.api,**kwargs)
     def edit(self,branch,path,content,*,newline=None):
-        with tempfile.TemporaryDirectory(prefix='edit-',dir=self.root) as temp:
+        with FixtureTemporaryDirectory(prefix='edit-',dir=self.root) as temp:
             checkout=Path(temp)/'clone';self.git(self.root,'clone',str(self.remote),str(checkout));self.configure(checkout)
             self.git(checkout,'checkout','-B','edit','origin/'+branch)
             file=checkout/path;file.parent.mkdir(parents=True,exist_ok=True);file.write_text(content,encoding='utf-8',newline=newline)
@@ -130,18 +131,37 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(len(self.api.mutations), writes)
 
     def test_initial_adoption_preserves_full_conflict_and_resolves_in_the_same_pr(self):
+        def reported_conflicts(head):
+            report = self.git(self.remote, 'show', head + ':' + bridge.ADOPTION_REPORT).replace('\r\n', '\n')
+            payload = report.split('json\n', 1)[1].rsplit('\n', 1)[0]
+            return json.loads(payload)['conflicts']
+
+        title_path = '.github/workflows/pr-title.yml'
         self.git(self.product,'rm','.copier-answers.yml')
         (self.product/'AGENTS.md').write_text('Keep all legacy product facts.\n')
         self.base=self.commit(self.product,'Original product before adoption')
         self.git(self.product,'push',str(self.remote),'HEAD:refs/heads/develop')
         first=self.run_delivery();self.assertEqual(self.api.creates,1)
         self.assertEqual(self.git(self.remote,'show',first['head']+':AGENTS.md'),'Keep all legacy product facts.')
-        report=self.git(self.remote,'show',first['head']+':'+bridge.ADOPTION_REPORT)
-        self.assertIn('Keep all legacy product facts.',report);self.assertIn('Shared v2.',report)
+        conflicts = {item['path']: item for item in reported_conflicts(first['head'])}
+        self.assertEqual(set(conflicts), {'AGENTS.md', title_path})
+        self.assertIn('Keep all legacy product facts.', conflicts['AGENTS.md']['current'])
+        self.assertIn('Shared v2.', conflicts['AGENTS.md']['generated'])
         self.assertEqual(self.run_delivery()['status'],'UNCHANGED');self.assertEqual(self.api.creates,1)
         self.api.prs[0]['title']='Reviewed title';self.api.prs[0]['body']='Reviewed body'
         adopted=(self.central/'templates/repository/AGENTS.md').read_text(encoding='utf-8')
         human=self.edit(BRANCH,'AGENTS.md',adopted,newline='\n')
+        partial = self.run_delivery()
+        self.assertEqual(partial['pullRequest'], 1)
+        self.git(self.remote, 'merge-base', '--is-ancestor', human, partial['head'])
+        title_conflict = conflicts[title_path]
+        self.assertEqual(reported_conflicts(partial['head']), [title_conflict])
+        old_title = bridge.git(self.remote, ['show', partial['head'] + ':' + title_path], os.environ).decode()
+        old_ref = 'pr-title-reusable.yml@' + self.old
+        self.assertIn(old_ref, old_title)
+        self.assertEqual(title_conflict['current'], old_title)
+        self.assertEqual(title_conflict['generated'], old_title.replace(old_ref, 'pr-title-reusable.yml@' + self.new))
+        human = self.edit(BRANCH, title_path, title_conflict['generated'], newline='\n')
         result=self.run_delivery();self.assertEqual(result['pullRequest'],1);self.assertEqual(self.api.creates,1)
         self.assertEqual(self.api.prs[0]['body'],'Reviewed body');self.assertEqual(self.api.prs[0]['title'],'Reviewed title')
         self.git(self.remote,'merge-base','--is-ancestor',human,result['head'])
@@ -412,7 +432,7 @@ class FixtureAPI:
             return copy.deepcopy(self.prs)
         if method=='POST' and route.endswith('/git/trees'):
             if not body['tree']:raise NativeFailure('SYNC_GH_HTTP_422')
-            with tempfile.TemporaryDirectory(prefix='tree-',dir=t.root) as temp:
+            with FixtureTemporaryDirectory(prefix='tree-',dir=t.root) as temp:
                 env={**os.environ,'GIT_INDEX_FILE':str(Path(temp)/'index'),'GIT_WORK_TREE':str(temp)}
                 def git(*args,input=None):return subprocess.check_output(['git',*args],cwd=t.remote,env=env,input=input).decode().strip()
                 git('read-tree',body['base_tree'])

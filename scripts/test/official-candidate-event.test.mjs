@@ -1,4 +1,5 @@
-import {cachedClassification} from '../subscription-model.mjs';
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
+import {cachedClassification,readModelResult} from '../subscription-model.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -31,7 +32,7 @@ const product = { id: 17, name: 'splrad/fixture', defaultBranch: 'main' }, autho
 
 test('the candidate log retains the isolated SDK failure and excludes untrusted provider fields', async t => {
   const root = await mkdtemp(join(tmpdir(), 'candidate-sdk-log-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, temporaryDirectoryCleanup));
   const dir = join(root, 'tools', 'quality-language');
   await mkdir(dir, { recursive: true });
   const script = join(dir, 'release-notes.mjs');
@@ -73,7 +74,7 @@ const person = { id: 42, login: 'contributor', profileUrl: 'https://github.com/c
 
 test('candidate diff reads the complete immutable range beyond GitHub file pagination', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'steward-candidate-diff-test-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, temporaryDirectoryCleanup));
   const git = (args, input) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
     { cwd: directory, env: isolatedBuildEnvironment(process.env, directory), encoding: 'utf8', input });
   git(['init', '--quiet']);
@@ -99,7 +100,7 @@ test('candidate diff reads the complete immutable range beyond GitHub file pagin
 
 test('Internal labels filter every writing source and preserve mixed PRs and direct commits', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'steward-release-labels-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, temporaryDirectoryCleanup));
   const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
     { cwd: directory, encoding: 'utf8', env: isolatedBuildEnvironment(process.env, directory) }).trim();
   git('init', '--quiet');
@@ -318,7 +319,7 @@ test('App classifies the current PR, preserves manual changes and preserves auto
 
 test('C2 compares the Git objects and modes for every candidate path across an ancestor range', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'steward-candidate-basis-test-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(() => rm(directory, temporaryDirectoryCleanup));
   const git = (args, input) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
     { cwd: directory, env: isolatedBuildEnvironment(process.env, directory), encoding: 'utf8', input }).trim();
   git(['init', '--quiet']);
@@ -403,6 +404,7 @@ test('native single-root extraction preserves every byte of rich notes and exclu
     assert.doesNotMatch(section.body, /候选文件差异|技术变更记录|产品文件差异/);
     assert.equal(PullRequestBody.parse(expected.replace(/\n/g, '\r\n'), {error() {}, warn() {}}).releaseData[0].notes, nativeDraftBody(section.version, section.body));
   }
+  assert.equal(officialNotes(upstreamBody.slice(upstreamBody.indexOf('---'))).version, '1.1.0');
   const section = officialNotes(render()).body;
   const avatar = parseFragment(section).childNodes.find(node => node.nodeName === 'a');
   assert.equal(avatar?.attrs.find(attr => attr.name === 'href')?.value, person.profileUrl);
@@ -415,11 +417,16 @@ test('native single-root extraction preserves every byte of rich notes and exclu
   assert.doesNotMatch(section, / · .42./);
   const page = render();
   const notice = '请审阅下方版本说明。确认后合并，本次合并将启动该版本的正式构建。';
-  assert.ok(page.startsWith('> **审阅提示**\n>\n> ' + notice + '\n>\n> 如需修改，请编辑下方版本标题后的发行说明。\n\n## fixture v1.1.0'));
-  assert.match(page, /## fixture v1\.1\.0\n\n<!-- release-please\n---\n## 1\.1\.0\n-->/);
-  const headings = unified().use(remarkParse).parse(page).children.filter(node => node.type === 'heading');
-  assert.equal(headings[0].children[0].value, 'fixture v1.1.0');
-  assert.ok(!headings.some(node => node.children[0].value === '1.1.0'));
+  assert.ok(page.startsWith('> **审阅提示**\n>\n> ' + notice + '\n>\n> 如需修改，请直接编辑下方发行说明。\n\n'));
+  const markdown = unified().use(remarkParse);
+  const headings = text => markdown.parse(text).children.filter(node => node.type === 'heading').map(node => node.children[0].value);
+  assert.deepEqual(headings(page), headings(section));
+  const native = PullRequestBody.parse(page).releaseData[0].notes;
+  const [version, marker] = markdown.parse(native).children;
+  assert.equal(version.children[0].value, '1.1.0');
+  assert.equal(marker.type, 'definition');
+  assert.ok(!section.includes('steward-release-please'));
+  assert.ok(!section.split('\n').includes('-->'));
   const info = page.slice(page.lastIndexOf('\n---\n') + '\n---\n\n'.length);
   assert.deepEqual(info.split('\n'), [
     '> <details>', '> <summary><strong>PR 信息（仅供审阅）</strong></summary>', '>',
@@ -798,7 +805,7 @@ test('the verified product selects central writing rules only for a new AI draft
 
 test('missing product rules are optional and malformed or unreadable rules stop the draft', async t => {
   const root = await mkdtemp(join(tmpdir(), 'candidate-maintainer-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, temporaryDirectoryCleanup));
   const directory = join(root, 'config/release/product-maintainers/splrad');
   const file = join(directory, 'fixture.md');
   const read = () => readProductMaintainer('splrad/fixture', pathToFileURL(root + '/'));
@@ -872,7 +879,7 @@ test('C1 permits the versioned Release page and stops unverified asset links any
 
 test('checks the configured display title before writing a new or restored draft', async () => {
   const failWrite = () => assert.fail('unexpected candidate write');
-  const badBody = expectedBody.replace('## fixture v1.1.0', '## other v1.1.0');
+  const badBody = expectedBody.replace('release-please: fixture v1.1.0', 'release-please: other v1.1.0');
   assert.notEqual(badBody, expectedBody);
   for (const branch of [null, {head, sourceSha}]) {
     const round = {source, draft:{body:badBody}, branch, pull:null};
@@ -884,7 +891,7 @@ test('checks the configured display title before writing a new or restored draft
 
   const noV = {...settings, 'include-v-in-tag':false};
   const legacy = upstreamBody + '\n\n' + officialRoundMarker(roundId);
-  for (const body of [expectedBody.replace('## fixture v1.1.0', '## fixture 1.1.0'), legacy]) {
+  for (const body of [expectedBody.replace('release-please: fixture v1.1.0', 'release-please: fixture 1.1.0'), legacy]) {
     const round = {source, draft:{body}, branch:null, pull:null};
     const admit = () => { throw Error('preflight passed'); };
     await assert.rejects(writeOfficialCandidate({roundId, round, product, sourceSha, configuration:noV,
@@ -894,7 +901,7 @@ test('checks the configured display title before writing a new or restored draft
 
 test('a changed title on an existing current-round PR blocks labels and can be corrected on retry', async () => {
   const round = {source, draft:{body:expectedBody}, branch:{head, sourceSha}, pull:null};
-  const pull = {...pr, labels:[], body:expectedBody.replace('## fixture v1.1.0', '## other v1.1.0')};
+  const pull = {...pr, labels:[], body:expectedBody.replace('release-please: fixture v1.1.0', 'release-please: other v1.1.0')};
   const writes = [];
   const get = async path => {
     if (path === 'git/ref/heads/main') return {ref:'refs/heads/main', object:{type:'commit', sha:sourceSha}};
@@ -1023,6 +1030,35 @@ test('reads back unknown candidate writes across Runs and preserves manual edits
   assert.deepEqual(phases, ['git/refs', 'pulls', 'issues/29/labels']);
 });
 
+test('all three private model receipts bind the source and only accept evidenced fallback',()=>{
+  for (const purpose of ['quality','classify','release']) {
+    const binding={key:'test-key',digest:'test-digest',purpose};
+    const primary={...binding,model:'legacy-model',effort:purpose==='quality'?'low':'medium',status:'RETURNED',text:'{}'};
+    const fallback={...binding,status:'RETURNED',text:'{}',model:'organization-default-model',provider:'copilot',fallbackReason:'SUBSCRIPTION_EXHAUSTED'};
+    assert.equal(readModelResult(primary,binding).provider,'chatgpt');
+    assert.equal(readModelResult(fallback,binding).provider,'copilot');
+    assert.equal(readModelResult(fallback,binding).model,'organization-default-model');
+    const selected={...primary,provider:'chatgpt',requestedModel:'recommended',model:'recommended',effortSource:'task',cliVersion:'fixture'};
+    assert.equal(readModelResult(selected,binding).model,'recommended');
+    const routed=readModelResult({...selected,model:'routed',effort:'high',effortSource:'default'},binding);
+    assert.equal(routed.requestedModel,'recommended');
+    assert.equal(routed.model,'routed');
+    assert.equal(routed.effort,'high');
+    assert.equal(routed.cliVersion,'fixture');
+    for (const change of [{requestedModel:''},{model:'a\nb'},{cliVersion:undefined},{effort:'high'},
+      {effortSource:'default'},{effortSource:'custom'},{provider:undefined},{status:'MODEL_UNAVAILABLE'}]) {
+      assert.throws(()=>readModelResult({...selected,...change},binding),/RESPONSE_UNKNOWN/);
+    }
+    assert.throws(()=>readModelResult({...primary,effort:'high'},binding),/RESPONSE_UNKNOWN/);
+    assert.throws(()=>readModelResult({...binding,provider:'chatgpt',status:'WAIT_AUTH'},binding),/WAIT_AUTH/);
+    assert.throws(()=>readModelResult({...fallback,status:'WAIT_AUTH',model:undefined},binding),/WAIT_AUTH/);
+    for (const change of [{key:'other'},{digest:'other'},{model:''},{model:undefined},{fallbackReason:'RATE_LIMITED'},{provider:'other'}]) {
+      assert.throws(()=>readModelResult({...fallback,...change},binding),/RESPONSE_UNKNOWN/);
+    }
+    assert.throws(()=>readModelResult({...primary,status:'RATE_LIMITED'},binding),/WAIT_QUOTA/);
+  }
+});
+
 test('automatic PR classifications reuse successful decisions and manual reruns replace them only on success',async()=>{
   const records=[];
   const checks={
@@ -1032,9 +1068,12 @@ test('automatic PR classifications reuse successful decisions and manual reruns 
   const github={rest:{checks},paginate:async(method,query)=>(await method(query)).data.check_runs};
   const options={input:'same patch',scope:[1,2],delivery:'12345678-abcd-4321-9876-123456789012',rules:'a'.repeat(40)};
   let calls=0,decision='internal';
-  const infer=async()=>{calls++;return {text:JSON.stringify({decision,reason:'evidence'})};};
+  const infer=async()=>{calls++;return {text:JSON.stringify({decision,reason:'evidence'}),provider:'copilot',model:'organization-default-model'};};
   const run=async extra=>JSON.parse((await cachedClassification(github,{...options,infer,...extra})).text).decision;
   assert.equal(await run(),'internal');
+  const reused=await cachedClassification(github,{...options,infer});
+  assert.equal(reused.provider,'copilot');
+  assert.equal(reused.model,'organization-default-model');
   decision='eligible';
   assert.equal(await run(),'internal');
   assert.equal(calls,1);
@@ -1047,4 +1086,12 @@ test('automatic PR classifications reuse successful decisions and manual reruns 
   await run({rules:'b'.repeat(40)});
   await run({input:'changed patch'});
   assert.equal(calls,4);
+  const subscription={...options,input:'subscription',infer:async()=>({
+    provider:'chatgpt',model:'routed',text:JSON.stringify({decision:'eligible',reason:'fixture'})})};
+  await cachedClassification(github,subscription);
+  const cached=await cachedClassification(github,{...subscription,infer:()=>assert.fail('unexpected repeat')});
+  assert.equal(cached.model,'routed');
+  assert.equal(cached.provider,'chatgpt');
+  records.at(-1).output.text='{}';
+  await assert.rejects(cachedClassification(github,subscription),/IMPACT_CACHE_RECORD/);
 });

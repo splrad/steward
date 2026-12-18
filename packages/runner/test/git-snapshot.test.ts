@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {expect,it} from 'vitest';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -26,5 +27,5 @@ it('reads exact committed bytes, missing paths and modes from actual Git without
     await writeFile(join(root,'state.json'),'fixture');await git('add','state.json');
     const oid=await git('rev-parse',head+':bytes.txt');await git('update-index','--cacheinfo','120000,'+oid+',state.json');await git('commit','--signoff','-m','Link fixture');
     await expect(localGitSnapshot.file(root,await localGitSnapshot.head(root),'state.json')).rejects.toThrow('regular Git blob');
-  }finally{await rm(root,{recursive:true,force:true});}
+  }finally{await rm(root, temporaryDirectoryCleanup);}
 });

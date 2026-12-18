@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import {afterEach,beforeEach,expect,it} from 'vitest';
 import {mkdtemp,mkdir,readFile,writeFile,copyFile,rm,access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -19,7 +20,7 @@ const mutation=resolve('packages/runner/test/fixtures/python-native-fixture.py')
 const python=resolve('tools/template/.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
 const roots:string[]=[];
 beforeEach(()=>{permitOfflineScript(helper);permitOfflineScript(mutation);});
-afterEach(async()=>{for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 async function fixture(version='1.2.3') {
   const root=await mkdtemp(join(tmpdir(),'python-native-'));roots.push(root);registerOfflineFixtureRoot(root);
   const out=join(root,'out');await mkdir(out);

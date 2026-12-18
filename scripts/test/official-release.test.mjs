@@ -91,12 +91,13 @@ test('C4 derives the exact official candidate from the default branch and pendin
   await assert.rejects(run(),/BRANCH_SCOPE prs=18,23/);
 });
 
-test('formats only the verified native draft, preserves reviewed Markdown and resumes a completed edit',async()=>{
+for (const prior of [true, false]) test('formats and resumes the verified ' + (prior ? 'prior' : 'current') + ' native draft',async()=>{
   const f=fixture();
   const notes='> [!IMPORTANT]\n>\n> 修改脚本。\n\n## 版本记录\n\n[本版](<https://example.com/v1>)';
   const title='Example v1.2.3';
-  const native='## 1.2.3\n-->\n\n'+notes;
-  const page='## '+title+'\n\n<!-- release-please\n---\n'+native+'\n\n---\n\n审阅信息';
+  const native='## 1.2.3\n'+(prior ? '-->' : '[steward-release-please]: #-->')+'\n\n'+notes;
+  const header=prior ? '## '+title+'\n\n<!-- release-please' : '<!-- release-please: '+title;
+  const page=header+'\n---\n'+native+'\n\n---\n\n审阅信息';
   f.facts.pull.body=page;
   f.matching.notes=notes;
   const selected={...approval,bodyDigest:digest(notes),pullBodyDigest:digest(page)};
@@ -106,8 +107,8 @@ test('formats only the verified native draft, preserves reviewed Markdown and re
   Object.assign(f.draft,{name:'v1.2.3',body:native});
   let writes=0;
   const command=async args=>{
-    assert.deepEqual(args,['api','--method','PATCH','repos/splrad/Example/releases/2','-f','name='+title,'-f','body='+notes]);
-    Object.assign(f.draft,{name:title,body:notes});
+    assert.deepEqual(args,['api','--method','PATCH','repos/splrad/Example/releases/2','-f','tag_name=v1.2.3','-f','name=v1.2.3','-f','body='+notes]);
+    Object.assign(f.draft,{name:'v1.2.3',body:notes});
     writes++;
     throw Error('response lost');
   };
@@ -119,6 +120,10 @@ test('formats only the verified native draft, preserves reviewed Markdown and re
   assert.deepEqual(await finish(),{releaseId:2,body:notes,prerelease:false});
   assert.equal(writes,1);
   assert.deepEqual(await readBoundOfficialDraft({...selected,releaseId:2},f.reader),{releaseId:2,body:notes,prerelease:false});
+  f.draft.name=title;
+  await finish();
+  assert.equal(f.draft.name,'v1.2.3');
+  assert.equal(writes,2);
   f.draft.name='wrong';
   await assert.rejects(finish(),/DRAFT_IDENTITY/);
 });
@@ -279,10 +284,17 @@ test('the pinned Action runs only after the gated product and branch checks, in 
   assert.match(steps[position('official_delivery')].if,/vars\.STEWARD_OFFICIAL_RELEASE == 'true'/);
   assert.ok(position('official_delivery')<position('delivery_archive') && position('delivery_archive')<position('official_plan'));
   assert.equal(steps[position('delivery_archive')].with['skip-decompress'],true);
+  const presentation=steps[position('official_presentation')];
+  assert.ok(position('official_draft') < position('official_presentation') &&
+    position('official_presentation') < steps.findIndex(step => step.name === 'business-release-coordinator'));
+  assert.equal(presentation.run,'node scripts/official-release.mjs present');
+  assert.equal(presentation.if,"${{ steps.official_preflight.outcome == 'success' && steps.official_draft.outcome != 'failure' }}");
+  assert.equal(presentation['continue-on-error'],true);
   const action=steps[position('official_draft')];
   assert.match(action.uses,/^googleapis\/release-please-action@[a-f0-9]{40}$/);
   assert.ok(lock.includes(`'${action.uses}'`));
-  assert.equal(action.if,"${{ steps.official_preflight.outputs.create == 'true' }}");
+  assert.equal(action.if,"${{ steps.official_preflight.outcome == 'success' && steps.official_preflight.outputs.create == 'true' }}");
+  assert.equal(steps[position('official_preflight')]['continue-on-error'],true);
   assert.equal(action.with['skip-github-pull-request'],true);
   assert.equal(action.with['release-type'],undefined);
   assert.match(workflow.concurrency.group,/steward-release-coordinator/);

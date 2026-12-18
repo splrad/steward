@@ -1,3 +1,4 @@
+import { githubHeaders } from '../../github/src/api-version.js';
 import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -33,7 +34,7 @@ async function expandArtifact(input:ArtifactDownloadInput,token:string|undefined
   if (!token || !/^[\w.-]+\/[\w.-]+$/.test(input.fullName) || input.fullName.split('/').some(part => part === '.' || part === '..')
     || !Number.isSafeInteger(input.artifactId) || input.artifactId < 1 || !/^sha256:[a-f0-9]{64}$/.test(input.digest)) throw new Error('ARTIFACT_DOWNLOAD_IDENTITY');
   const response = await fetch(`https://api.github.com/repos/${input.fullName}/actions/artifacts/${input.artifactId}`, {
-    headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(60_000),
+    headers: githubHeaders(token), redirect: 'error', signal: AbortSignal.timeout(60_000),
   });
   if (!response.ok) throw new Error('ARTIFACT_DOWNLOAD_HTTP_' + response.status);
   const metadata = await response.json();

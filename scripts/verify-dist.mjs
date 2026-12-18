@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
@@ -25,9 +25,21 @@ try {
   };
   const [actualPaths, rebuiltPaths] = await Promise.all([list('packages/runner/dist'), list(temporary)]);
   if (JSON.stringify(actualPaths) !== JSON.stringify(rebuiltPaths)) throw new Error('runner dist assets differ');
+  let changedBundle;
   for (const path of actualPaths) {
     const [actual, rebuilt] = await Promise.all([readFile(join('packages/runner/dist', path)), readFile(join(temporary, path))]);
-    if (!actual.equals(rebuilt)) throw new Error(`packages/runner/dist/${path}不是当前源代码的可重复构建结果`);
+    if (actual.equals(rebuilt)) continue;
+    if (path === 'index.js') changedBundle = rebuilt;
+    else throw new Error(`packages/runner/dist/${path}不是当前源代码的可重复构建结果`);
+  }
+  if (changedBundle) {
+    if (process.env.STEWARD_EXPORT_RUNNER === 'true') {
+      const output = join(process.env.RUNNER_TEMP, 'dependency-bundle');
+      await mkdir(output, { recursive: true });
+      await writeFile(join(output, 'index.js'), changedBundle);
+      await appendFile(process.env.GITHUB_OUTPUT, 'changed=true\n');
+    }
+    throw new Error('packages/runner/dist/index.js不是当前源代码的可重复构建结果');
   }
   console.log("runner dist verified");
 } finally { await Promise.all([rm(temporary, { recursive: true, force: true }), rm(compiled, { recursive: true, force: true })]); }

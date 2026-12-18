@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach, expect, it } from 'vitest';
 import { releaseProtectionFixture } from './fixtures/release-protection.js';
 import { execFile } from 'node:child_process';
@@ -17,7 +18,7 @@ import { evaluateCompletion } from '../../core/src/release-observation.js';
 const { writeReleaseRecords, readReleaseRecords, releaseCommand, readNativeCompletion, observeReleaseChannels, inspectRepositoryHistory, publicationAssetFacts } =
   await import(pathToFileURL(resolve('scripts/release-record.mjs')).href);
 const roots:string[]=[];
-afterEach(async()=>{for(const root of roots.splice(0))await rm(root,{recursive:true,force:true});});
+afterEach(async()=>{for(const root of roots.splice(0))await rm(root, temporaryDirectoryCleanup);});
 const blob=(b:Buffer)=>createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
 
 it('assigns valid collision-free metadata IDs and retains the original frozen IDs on reentry',async()=>{

@@ -1,4 +1,4 @@
-import {readBoundedBody} from './bounded-recheck-github.js';
+import {BoundedGitHub, CENTRAL, readBoundedBody} from './bounded-recheck-github.js';
 import {acceptReleasePromotion} from './release-promotion.js';
 import {acceptReleaseHint} from './release-cycle-relay.js';
 import {forwardPagesCompletion} from './pages-completion.js';
@@ -419,18 +419,32 @@ export async function handleWebhook(request: Request, env: Env): Promise<Respons
   // Inline quality comments have no other consumer. Discard private or unknown visibility
   // before passing any payload to handlers that may persist, dispatch or log it.
   if (event === "pull_request_review_comment" && payload.repository?.private !== false) return response(204);
-  const [quality,existing,release,winget,promotion,impact]=await Promise.allSettled([
+  const [quality,existing,release,winget,promotion,impact,runner]=await Promise.allSettled([
     dispatchQualityEvent(env,event,payload,deliveryId),
     handleExistingEvent(env,event,payload,deliveryId,action),
     acceptReleaseHint(env,event,payload),
     acceptWingetSubmit(env,event,payload),
     acceptReleasePromotion(env,event,payload),
     dispatchReleaseImpact(env,event,payload,deliveryId),
+    dispatchDependencyRunner(env,event,payload),
   ]);
   if (quality.status==='rejected') console.error(JSON.stringify({deliveryId,event,status:'quality-dispatch-failed'}));
+  if (runner.status==='rejected') console.error(JSON.stringify({deliveryId,event,status:'dependency-runner-dispatch-failed'}));
   if (impact.status==='rejected') console.error(JSON.stringify({deliveryId,event,status:'impact-dispatch-failed'}));
-  if (quality.status==='rejected' || existing.status==='rejected' || release.status==='rejected' || winget.status==='rejected' || promotion.status==='rejected' || impact.status==='rejected') return response(503);
+  if (quality.status==='rejected' || existing.status==='rejected' || release.status==='rejected' || winget.status==='rejected' || promotion.status==='rejected' || impact.status==='rejected' || runner.status==='rejected') return response(503);
   return existing.value;
+}
+
+async function dispatchDependencyRunner(env: Env, event: string, payload: any) {
+  const run = payload.workflow_run;
+  if (event !== 'workflow_run' || payload.action !== 'completed' || payload.repository?.id !== CENTRAL.id
+    || run?.workflow_id !== 424176722 || run.path !== '.github/workflows/steward-source.yml'
+    || run.event !== 'pull_request' || run.conclusion !== 'failure' || run.head_repository?.id !== CENTRAL.id
+    || !/^(dependabot\/npm_and_yarn|renovate)\//.test(run.head_branch)) return;
+  const identity = /^Product CI ([1-9]\d*) ([a-f0-9]{40}) ([a-f0-9]{40})$/.exec(run.display_title);
+  if (!identity || identity[3] !== run.head_sha || !Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_attempt)) return;
+  await new BoundedGitHub(env).json(CENTRAL.id, '/repos/splrad/steward/actions/workflows/dependency-runner.yml/dispatches',
+    'POST', {ref: 'main', inputs: {pull: identity[1], head: run.head_sha, run_id: String(run.id), attempt: String(run.run_attempt)}});
 }
 
 async function handleExistingEvent(env:Env,event:string,payload:any,deliveryId:string,action:string):Promise<Response> {

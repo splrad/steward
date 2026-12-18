@@ -24,13 +24,15 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         if: env.TAG_PREFIX == 'v'
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           install_args: --locked aqua:astral-sh/uv python
           cache: false
           env: false
@@ -74,16 +76,17 @@ jobs:
                 then error("A draft conflicts with the promoted release")
                 else any(.[]; .tag_name == $tag) end')
           echo "published=$published" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#controller-}" >> "$GITHUB_OUTPUT"
       - name: Publish release notes
         if: steps.inspect.outputs.published == 'false'
         uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         with:
           config-name: ${{ env.TAG_PREFIX == 'v' && 'template-release.yml' || 'controller-release.yml' }}@${{ github.sha }}
           tag: ${{ github.ref_name }}
-          name: Steward ${{ env.TAG_PREFIX == 'v' && '仓库模板' || '治理控制器' }} ${{ github.ref_name }}
+          name: ${{ env.TAG_PREFIX == 'v' && 'Template' || 'Controller' }} ${{ steps.inspect.outputs.version }}
           from: ${{ needs.range.outputs.previous }}
           commitish: ${{ github.sha }}
-          footer: '[完整变更](https://github.com/splrad/steward/compare/${{ needs.range.outputs.previous }}...${{ github.ref_name }})'
+          footer: '[Full Changelog](https://github.com/splrad/steward/compare/${{ needs.range.outputs.previous }}...${{ github.ref_name }})'
           latest: legacy
           publish: true
       - name: Verify the published release and its tag

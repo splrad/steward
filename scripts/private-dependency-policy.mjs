@@ -15,6 +15,18 @@ export async function loadPolicy(){
     item.lockException.manifestPath==='safe-settings/upstream-lock-exception.json'
     &&item.lockException.patchPath==='safe-settings/upstream-package-lock.patch'
     &&/^[a-f0-9]{64}$/.test(item.lockException.manifestSha256),'LOCK_EXCEPTION_POLICY');
+  for (const item of policy.administrators) {
+    const removals=item.lockException?.reviewedRemovals;
+    if(removals!==undefined)assert(Array.isArray(removals)&&removals.every(row=>row&&
+      Object.keys(row).sort().join(',')==='originalLockSha256,packageJsonSha256,previousManifestSha256,sourceSha'&&
+      /^[a-f0-9]{40}$/.test(row.sourceSha)&&[row.originalLockSha256,row.packageJsonSha256,row.previousManifestSha256]
+        .every(digest=>/^[a-f0-9]{64}$/.test(digest))),'LOCK_EXCEPTION_REMOVAL_POLICY');
+    for (const step of item.runtimePreparations ?? []) {
+      if (step.manifestSha256 === undefined) continue;
+      assert(item.lockException && step.directory === '.safe-settings-code' && step.phase === 'after-install'
+        && [step.sha256, step.manifestSha256].every(value => /^[a-f0-9]{64}$/.test(value)), 'LOCK_EXCEPTION_PREPARATION');
+    }
+  }
   assert(Array.isArray(policy.lifecycleSamples)&&policy.lifecycleSamples.length<=1
     &&policy.lifecycleSamples.every(sample=>Number.isSafeInteger(sample.repositoryId)&&sample.repositoryId>0
     &&/^splrad\/[\w.-]+$/.test(sample.repository)

@@ -35,12 +35,14 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         env:
+          MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/mise.toml
+          MISE_LOCKED_VERIFY_PROVENANCE: '1'
           MISE_SAFE: '1'
           MISE_NODE_COMPILE: 'false'
         with:
-          version: 2026.12.0
+          version: 2026.12.11
           install_args: --locked
           cache: false
           env: false
@@ -103,6 +105,7 @@ jobs:
       - name: Issue the product release installation token
         if: ${{ steps.official_plan.outputs.ready == 'true' }}
         id: official_token
+        continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           client-id: Iv23liuSr0qd4WLJdZhH
@@ -113,17 +116,18 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
       - name: Check the official branch-wide release scope
-        if: ${{ steps.official_plan.outputs.ready == 'true' }}
+        if: ${{ steps.official_token.outcome == 'success' }}
         id: official_preflight
+        continue-on-error: true
         env:
           OFFICIAL_RELEASE_TOKEN: ${{ steps.official_token.outputs.token }}
         run: node scripts/official-release.mjs
       - name: Create the official tag and draft
-        if: ${{ steps.official_preflight.outputs.create == 'true' }}
+        if: ${{ steps.official_preflight.outcome == 'success' && steps.official_preflight.outputs.create == 'true' }}
         id: official_draft
         # GitHub object readback decides whether a partial Action can be resumed.
         continue-on-error: true
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a
         with:
           repo-url: ${{ steps.official_plan.outputs.owner }}/${{ steps.official_plan.outputs.repo }}
           target-branch: ${{ steps.official_plan.outputs.target_branch }}
@@ -131,8 +135,22 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-pull-request: true
+      - name: Apply the reviewed notes to the verified draft
+        id: official_presentation
+        if: ${{ steps.official_preflight.outcome == 'success' && steps.official_draft.outcome != 'failure' }}
+        # Final confirmation retries presentation and verifies the same draft before attaching any assets.
+        continue-on-error: true
+        env:
+          OFFICIAL_RELEASE_TOKEN: ${{ steps.official_token.outputs.token }}
+          OFFICIAL_RELEASE_ACTION_ID: ${{ steps.official_draft.outputs.id }}
+          OFFICIAL_RELEASE_ACTION_TAG: ${{ steps.official_draft.outputs.tag_name }}
+          OFFICIAL_RELEASE_ACTION_SHA: ${{ steps.official_draft.outputs.sha }}
+        run: node scripts/official-release.mjs present
       - name: business-release-coordinator
         env:
+          OFFICIAL_TOKEN_OUTCOME: ${{ steps.official_token.outcome }}
+          OFFICIAL_PREFLIGHT_OUTCOME: ${{ steps.official_preflight.outcome }}
+          OFFICIAL_PREFLIGHT_ERROR: ${{ steps.official_preflight.outputs.error }}
           STEWARD_CENTRAL_TOKEN: ${{ github.token }}
           STEWARD_APP_PRIVATE_KEY: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
           STEWARD_CONTROLLER_SHA: ${{ github.workflow_sha }}
@@ -153,3 +171,7 @@ jobs:
           path: result.json
           if-no-files-found: error
           retention-days: 90
+      - name: Check the draft delivery outcome
+        env:
+          DELIVERY_SELECTED: ${{ steps.official_delivery.outputs.selected }}
+        run: node scripts/release-cycle-event.mjs check-draft

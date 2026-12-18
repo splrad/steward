@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../scripts/test/temporary-directory.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import childProcess from 'node:child_process';
@@ -38,7 +39,7 @@ test('the SDK child receives explicit isolation, no ambient credentials, and no 
   } finally {
     await client.stop();
     t.mock.restoreAll(); syncBuiltinESMExports();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, temporaryDirectoryCleanup);
   }
 });
 
@@ -56,7 +57,7 @@ test('an actual offline process sees only the permitted OS and TLS environment',
     assert.equal(received.HOME, directory);
     assert.ok(!Object.values(received).some(value => String(value).includes('sentinel')));
     assert.deepEqual(Object.keys(received).filter(key => /TOKEN|SECRET|PRIVATE_KEY/.test(key)), []);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally { await rm(directory, temporaryDirectoryCleanup); }
 });
 
 test('each session disables discovery, persistence features and tools and rejects permission requests', () => {

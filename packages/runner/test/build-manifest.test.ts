@@ -1,3 +1,4 @@
+import { temporaryDirectoryCleanup } from '../../../scripts/test/temporary-directory.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerOfflineFixtureRoot } from './offline-fixtures.js';
 import { createHash } from 'node:crypto';
@@ -60,7 +61,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   Object.defineProperty(buildLimits, 'maxTotalBytes', { value: originalTotalLimit });
-  if (resolve(root).startsWith(join(resolve(tmpdir()), 'steward-build-contract-'))) await rm(root, { recursive: true, force: true });
+  if (resolve(root).startsWith(join(resolve(tmpdir()), 'steward-build-contract-'))) await rm(root, temporaryDirectoryCleanup);
 });
 async function file(version = '1.2.3') { await writeFile(join(output, 'widget.json'), JSON.stringify({ version })); }
 async function oci(platforms = ['linux/amd64'], version = '1.2.3') {

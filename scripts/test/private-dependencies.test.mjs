@@ -1,6 +1,8 @@
+import { temporaryDirectoryCleanup } from './temporary-directory.ts';
 import {parseAcceptanceTarget} from '../bootstrap-acceptance.mjs';
 import {replaceScanOutput} from '../private-scan-output.mjs';
 import {assertActionInputs,reusableActions,verifyReusableLock} from '../private-reusable-actions.mjs';
+import {rebaseLock,writeLockProposal} from '../private-lock-proposal.mjs';
 import {effectiveLock} from '../private-lock-exception.mjs';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
@@ -9,7 +11,7 @@ import {syncBuiltinESMExports} from 'node:module';
 import {readFileSync,writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {dependencyMode,loadPolicy,inventory,checkInventory,highFindings,requireOnline,actionFindings,newActions,newPackageFindings,newTools,assertInputScope,assertModelJobsScope,assertGovernanceOnlyScope,assertCopierInputs,copierTitleBytes,licenseFacts} from '../private-dependency-policy.mjs';
-import {upstreamReference,run,checkModelManifest,assertVerifiedActionTag,main,docker} from '../validation-private-dependencies.mjs';
+import {reviewLockSnapshot,upstreamReference,verifyUpstreamRelease,run,checkModelManifest,assertVerifiedActionTag,main,docker} from '../validation-private-dependencies.mjs';
 import {nodeFindings,miseFindings,miseVersions,archiveInventory,privateNodeTools} from '../private-tool-security.mjs';
 import {npmToolLock} from '../npm-tool-lock.mjs';
 import {assertNpmSelection,prepareSettingsMise,syncMiseProfile} from '../settings-mise-runtime.mjs';
@@ -55,7 +57,7 @@ test('settings sync resolves installer and npm consumer filters with Actions pre
 
 test('settings runtime stages exact tool blobs for version, lock and filter changes only',async t=>{
   const temporary = await mkdtemp(join(tmpdir(),'settings-mise-test-'));
-  t.after(()=>rm(temporary,{recursive:true,force:true}));
+  t.after(()=>rm(temporary, temporaryDirectoryCleanup));
   const base = syncFixture(), graph = Buffer.from('fixture graph\n'), graphDir = '.mise/locks/npm-npm/12.2.3';
   const files = new Map([['mise.toml','[tools]\n'],['mise.lock','lockfile_version = 3\n'],
     [graphDir+'/package.json','{}\n'],[graphDir+'/aube-lock.yaml',graph]]);
@@ -254,7 +256,7 @@ test('native source verification uses full unedited inputs and an isolated exact
   });
   assert.equal(result.stderr,'warning');for(const [path,bytes] of files)assert.deepEqual(await readFile(join(directory,path)),bytes);
   await assert.rejects(verifyReusableLock(new Map([['../escape.yml',Buffer.from('x')],[actionLockPath,Buffer.from('x')]]),directory,{},()=>assert.fail()),/REUSABLE_LOCK_INPUT_PATH/);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 test('read-only native verification cannot silently rewrite source bytes',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'reusable-lock-test-')),files=reusableFiles();
@@ -263,7 +265,7 @@ test('read-only native verification cannot silently rewrite source bytes',async(
    run(process.execPath,['-e','require("node:fs").writeFileSync(".github/workflows/actions.lock","changed")'],directory,process.env);
    return {stdout:'{"valid":true}',stderr:''};
   }),/REUSABLE_LOCK_INPUT_CHANGED/);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
 for(const stdout of ['{"valid":false}','{}','not JSON','null','[]','true','{"valid":"true"}','{"valid":1}']){
@@ -271,7 +273,7 @@ for(const stdout of ['{"valid":false}','{}','not JSON','null','[]','true','{"val
   const directory=await mkdtemp(join(tmpdir(),'reusable-lock-result-'));
   try{
    await assert.rejects(verifyReusableLock(reusableFiles(),directory,{},()=>({stdout,stderr:''})),/REUSABLE_LOCK_RESULT_/);
-  }finally{await rm(directory,{recursive:true,force:true});}
+  }finally{await rm(directory, temporaryDirectoryCleanup);}
  });
 }
 test('only configured private administrator identity selects replacement; other private products remain native',()=>{
@@ -306,7 +308,7 @@ test('Actions findings bind to source repository, exact SHA and GHSA; changed SH
 });
 test('upstream source is immutable and unique; path collisions and unrecognized input fail',()=>{
  const item=policy.administrators[0];const document={jobs:{sync:{steps:[{uses:'actions/checkout@'+SHA,with:{repository:item.upstream,ref:OTHER,path:'.safe-settings-code'}}]}}};
- assert.equal(upstreamReference(YAML.stringify(document),item),OTHER);
+ assert.equal(upstreamReference(YAML.stringify(document),item).sha,OTHER);
  document.jobs.sync.steps[0].with.ref='main';assert.throws(()=>upstreamReference(YAML.stringify(document),item),/UPSTREAM_SHA/);
  document.jobs.sync.steps[0].with.ref=OTHER;document.jobs.sync.steps.push(structuredClone(document.jobs.sync.steps[0]));assert.throws(()=>upstreamReference(YAML.stringify(document),item),/UPSTREAM_REFERENCE/);
  assertInputScope(['mise.lock','safe-settings/settings.yml','.mise/locks/npm/12.2.1/aube-lock.yaml',
@@ -413,7 +415,7 @@ with tarfile.open(sys.argv[1],'w:gz') as archive:
   assert.deepEqual(archiveInventory(python,archive,run,process.env),{packages:[['extra','2.0.0'],['npm','1.0.0']],moduleScopes:['package/dist/esm/package.json']});
   run(python,['-I','-c',create,archive,'invalid'],directory,process.env);
   assert.throws(()=>archiveInventory(python,archive,run,process.env),/TOOL_FAILED/);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 test('npm tool manifest and aube inventory must match the exact registry release',()=>{
  const version='12.2.3',id='npm@'+version,integrity='sha512-'+Buffer.alloc(64,1).toString('base64');
@@ -446,7 +448,7 @@ test('preflight token failure still writes a failed evidence summary',async()=>{
   await assert.rejects(main({PRIVATE_DEPENDENCY_EVIDENCE:directory}),/TOKEN_REQUIRED/);
   const report=JSON.parse(await readFile(join(directory,'summary.json'),'utf8'));
   assert.equal(report.complete,false);assert.equal(report.identity,null);assert.equal(report.error,'PRIVATE_DEPENDENCY_TOKEN_REQUIRED');
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
 test('package identity and severity cannot be consumed by equal native advisory counts',()=>{
@@ -477,12 +479,15 @@ test('fixed lock exception reconstructs bytes and rejects missing, mismatched or
  const patch=Buffer.from('diff --git a/package-lock.json b/package-lock.json\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-{"version":1}\n+{"version":2}\n');
  const value={schemaVersion:1,upstream:'org/source',sourceSha:SHA,originalLockSha256:digest(original),patchSha256:digest(patch),effectiveLockSha256:digest(expected)};
  const directory=await mkdtemp(join(tmpdir(),'lock-exception-test-'));
- const attempt=async({change={},patchBytes=patch,manifestMissing=false,patchMissing=false,sourceSha=SHA,manifestHash,originalBytes=original}={})=>{
+ const attempt=async({change={},patchBytes=patch,manifestMissing=false,patchMissing=false,sourceSha=SHA,manifestHash,originalBytes=original,content=false}={})=>{
    await writeFile(join(directory,'package-lock.json'),originalBytes);
    await writeFile(join(directory,'package.json'),'unchanged');
-   const manifest=Buffer.from(JSON.stringify({...value,...change}));
+   const common={...value}; delete common.sourceSha;
+   const record=content ? {...common,schemaVersion:2,packageJsonSha256:digest('unchanged')} : value;
+   const manifest=Buffer.from(JSON.stringify({...record,...change}));
    const item={upstream:value.upstream,lockException:{manifestPath:'safe-settings/upstream-lock-exception.json',patchPath:'safe-settings/upstream-package-lock.patch',manifestSha256:manifestHash??digest(manifest)}};
-   return effectiveLock({directory,item,sourceSha,manifest:manifestMissing?null:manifest,patch:patchMissing?null:patchBytes});
+   if (content) item.runtimePreparations=[{manifestSha256:manifestHash??digest(manifest)}];
+   return effectiveLock({directory,item,sourceSha,verifyRelease:async()=>({tag:'3.0.1',sha:sourceSha}),manifest:manifestMissing?null:manifest,patch:patchMissing?null:patchBytes});
  };
  try{
    assert.equal(await effectiveLock({manifest:null,patch:null}),null);
@@ -492,6 +497,16 @@ test('fixed lock exception reconstructs bytes and rejects missing, mismatched or
    for(const option of [{manifestMissing:true},{patchMissing:true}])await assert.rejects(attempt(option),/FILES/);
    await assert.rejects(attempt({manifestHash:'0'.repeat(64)}),/MANIFEST_HASH/);
    await assert.rejects(attempt({sourceSha:OTHER}),/SOURCE/);
+   for (const sourceSha of [SHA, OTHER]) {
+     assert.equal((await attempt({content:true,sourceSha})).effectiveLockSha256,digest(expected));
+   }
+   for (const [options,reason] of [
+     [{manifestHash:'0'.repeat(64)},/MANIFEST_HASH/],
+     [{change:{packageJsonSha256:digest('different')}},/PACKAGE_HASH/],
+     [{originalBytes:expected},/ORIGINAL_HASH/],
+     [{patchBytes:Buffer.from('bad')},/PATCH_HASH/],
+     [{change:{effectiveLockSha256:'0'.repeat(64)}},/RESULT_HASH/],
+   ]) await assert.rejects(attempt({content:true,...options}),reason);
    await assert.rejects(attempt({change:{upstream:'org/other'}}),/SOURCE/);
    await assert.rejects(attempt({originalBytes:expected}),/ORIGINAL_HASH/);
    await assert.rejects(attempt({patchBytes:Buffer.from('bad')}),/PATCH_HASH/);
@@ -499,9 +514,73 @@ test('fixed lock exception reconstructs bytes and rejects missing, mismatched or
    await assert.rejects(attempt({change:{extra:true}}),/SCHEMA/);
    const extra=Buffer.concat([patch,Buffer.from('diff --git a/extra b/extra\nnew file mode 100644\n--- /dev/null\n+++ b/extra\n@@ -0,0 +1 @@\n+unexpected\n')]);
    await assert.rejects(attempt({patchBytes:extra,change:{patchSha256:digest(extra)}}),/TARGET/);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
+
+test('content approval follows the checkout tag to the released commit and checks its installer', async () => {
+  const code = 'echo fixture';
+  const preparation = {phase:'after-install',directory:'.safe-settings-code',sha256:createHash('sha256').update(code).digest('hex')};
+  const item = {...policy.administrators[0],runtimePreparations:[preparation]};
+  const [root,tools] = syncFixture().jobs.sync.steps;
+  const checkout = {uses:'actions/checkout@'+SHA,with:{repository:item.upstream,ref:OTHER,path:preparation.directory}};
+  const step = {shell:'bash','working-directory':preparation.directory,run:code};
+  const install = {run:'npm ci --ignore-scripts --no-audit --no-fund'};
+  const sync = {run:'npm run full-sync'};
+  const job = {defaults:{run:{'working-directory':preparation.directory}},steps:[root,checkout,tools,step,install,sync]};
+  const workflow = YAML.stringify({jobs:{sync:job}});
+  const tag = '3.0.1';
+  const source = upstreamReference(workflow.replace('ref: '+OTHER,'ref: '+OTHER+' # '+tag),item);
+  assert.equal(source.tag,tag);
+  const release = {tag_name:tag,draft:false,prerelease:false};
+  const commit = {type:'commit',sha:OTHER};
+  const ref = {ref:'refs/tags/'+tag,object:commit};
+  const attempt = (options={}) => verifyUpstreamRelease({...source,...options.source},item,preparation,async path => {
+    const root = '/repos/'+item.upstream;
+    if (path === root+'/releases/tags/'+tag) return {...release,...options.release};
+    if (path === root+'/git/ref/tags/'+tag) return {...ref,...options.ref};
+    if (path === root+'/git/tags/'+SHA) return {sha:SHA,object:commit};
+    if (path === root+'/git/trees/'+OTHER) return {truncated:false,tree:[
+      ...['package.json','package-lock.json'].map(path => ({path,type:'blob',mode:'100644'})),...(options.extraInputs??[])]};
+    throw Error('unexpected request '+path);
+  });
+  assert.deepEqual(await attempt(),{tag,sha:OTHER});
+  assert.deepEqual(await attempt({ref:{object:{type:'tag',sha:SHA}}}),{tag,sha:OTHER});
+  for (const options of [{release:{draft:true}},{release:{prerelease:true}},{release:{tag_name:'other'}},
+    {ref:{ref:'refs/heads/'+tag}},{ref:{object:{type:'commit',sha:SHA}}},{source:{tag:'3.0.1-rc.1'}},
+    {source:{tag:undefined}}]) await assert.rejects(attempt(options),/LOCK_EXCEPTION_RELEASE/);
+  for (const path of ['npm-shrinkwrap.json','.npmrc']) {
+    await assert.rejects(attempt({extraInputs:[{path}]}),/LOCK_EXCEPTION_NPM_INPUTS/);
+  }
+  const changed = (steps,otherJobs={}) => {
+    const jobs = {sync:{...job,steps},...otherJobs};
+    const text = YAML.stringify({jobs}).replace('ref: '+OTHER,'ref: '+OTHER+' # '+tag);
+    return attempt({source:upstreamReference(text,item)});
+  };
+  for (const invalid of [{if:'false'},{'working-directory':'other'},{'continue-on-error':true},
+    {env:{NPM_CONFIG_IGNORE_SCRIPTS:'false'}},{run:install.run+'\necho extra'},{run:'npm ci'},{shell:'pwsh'}]) {
+    await assert.rejects(changed([checkout,step,{...install,...invalid},sync]),/LOCK_EXCEPTION_INSTALL/);
+  }
+  for (const steps of [[checkout,step,install,install,sync],[checkout,step,install,sync,install],
+    [step,install,checkout,sync],[checkout,step,install,{...sync,'working-directory':'other'}]]) {
+    await assert.rejects(changed(steps),/LOCK_EXCEPTION_INSTALL/);
+  }
+  await assert.rejects(changed(job.steps,{other:{steps:[install]}}),/LOCK_EXCEPTION_INSTALL/);
+  await assert.rejects(changed([{...checkout,if:'false'},step,install,sync]),/LOCK_EXCEPTION_CHECKOUT/);
+  await assert.rejects(changed([checkout,step,install,{...sync,if:'always()'}]),/LOCK_EXCEPTION_INSTALL/);
+  for (const extra of [{run:'echo extra',shell:'bash'},{uses:'org/other@'+SHA}]) {
+    await assert.rejects(changed([root,checkout,tools,extra,step,install,sync]),/MISE_RUNTIME_UNMODELED/);
+  }
+  for (const env of [{NODE_OPTIONS:'--inspect'},{NPM_CONFIG_PREFIX:'other'}]) {
+    for (const doc of [{env,jobs:{sync:job}},{jobs:{sync:{...job,env}}}]) {
+      const text = YAML.stringify(doc).replace('ref: '+OTHER,'ref: '+OTHER+' # '+tag);
+      await assert.rejects(attempt({source:upstreamReference(text,item)}),/SHELL_OVERRIDE|INSTALL_ENV/);
+    }
+  }
+  for (const invalid of [{if:'false'},{run:'echo stale'}]) {
+    await assert.rejects(changed([checkout,{...step,...invalid},install,sync]),/LOCK_EXCEPTION_RUNTIME_STEP/);
+  }
+});
 
 test('failed trusted tools retain exit diagnostics without credential values',()=>{
  const secret='fixture-token-do-not-record';
@@ -521,7 +600,7 @@ test('scan normalization replaces existing output and leaves only the final file
   assert.deepEqual(JSON.parse(await readFile(path,'utf8')),{results:[]});
   const {readdir}=await import('node:fs/promises');
   assert.deepEqual(await readdir(directory),['osv.json']);
- }finally{await rm(directory,{recursive:true,force:true});}
+ }finally{await rm(directory, temporaryDirectoryCleanup);}
 });
 
 
@@ -554,7 +633,7 @@ test('Docker output permissions and sandbox arguments cover POSIX and Windows br
  }finally{
   child.default.spawnSync=originalSpawn;fs.default.chmodSync=originalChmod;
   if(getgidDescriptor)Object.defineProperty(process,'getgid',getgidDescriptor);else delete process.getgid;
-  syncBuiltinESMExports();await rm(directory,{recursive:true,force:true});
+  syncBuiltinESMExports();await rm(directory, temporaryDirectoryCleanup);
  }
 });
 
@@ -643,7 +722,7 @@ test('model scanner requires matching declarations and installed lock entries',(
 test('model dependency job compares Git snapshots from template adoption through npm updates',async t=>{
   const workspace=await mkdtemp(join(tmpdir(),'model-scan-test-'));
   const evidence=await mkdtemp(join(tmpdir(),'model-evidence-test-'));
-  t.after(()=>Promise.all([workspace,evidence].map(path=>rm(path,{recursive:true,force:true}))));
+  t.after(()=>Promise.all([workspace,evidence].map(path=>rm(path, temporaryDirectoryCleanup))));
   const git=(...args)=>childProcess.execFileSync('git',args,{cwd:workspace,encoding:'utf8'}).trim();
   git('init','--initial-branch=main');
   git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid');
@@ -721,4 +800,101 @@ test('model dependency job compares Git snapshots from template adoption through
   await rm(join(workspace,'package.json'));
   await writeFile(join(workspace,'model.mjs'),'export {};\n');
   await assert.rejects(compare(template,commit('application without manifests')),/GOVERNANCE_INPUT_UNCOVERED/);
+});
+
+test('lock renewal keeps upstream additions and the approved fixes, and detects incompatible overlaps', () => {
+  const entry = version => ({version,resolved:'https://registry.npmjs.org/demo/-/demo-'+version+'.tgz',integrity:'sha512-AAAA'});
+  const bytes = packages => Buffer.from(JSON.stringify({lockfileVersion:3,packages:{'':{},...packages}}));
+  const before = bytes({demo:entry('1.0.0'),removed:entry('1.0.0')});
+  const approved = bytes({demo:entry('1.2.0')});
+  const next = bytes({demo:entry('1.1.0'),added:entry('2.0.0'),removed:entry('1.0.0')});
+  assert.deepEqual(JSON.parse(rebaseLock(before,approved,next)).packages,{'':{},added:entry('2.0.0'),demo:entry('1.2.0')});
+  const superseded = bytes({demo:entry('1.3.0')});
+  assert.deepEqual(rebaseLock(before,approved,superseded),superseded);
+  assert.throws(()=>rebaseLock(before,approved,bytes({demo:{...entry('1.1.0'),dependencies:{x:'2'}}})),/PROPOSAL_OVERLAP/);
+  assert.throws(()=>rebaseLock(before,approved,bytes({demo:{...entry('1.2.0'),integrity:'sha512-BBBB'}})),/PROPOSAL_OVERLAP/);
+});
+
+test('a proposed patch replays against the new release and requires a separate approved record', async t => {
+  const root=await mkdtemp(join(tmpdir(),'lock-proposal-test-'));
+  t.after(()=>rm(root,temporaryDirectoryCleanup));
+  const bytes = packages => Buffer.from(JSON.stringify({lockfileVersion:3,packages:{'':{},...packages}},null,2)+'\n');
+  const original=bytes({}), approved=bytes({demo:{version:'1.0.1'}}), next=bytes({new:{version:'2.0.0'}});
+  const oldManifest=Buffer.from('old'), packageJson=Buffer.from('{}'), upstream='org/demo';
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const oldPatch=Buffer.from('diff --git a/package-lock.json b/package-lock.json\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-old\n+new\n');
+  const run=digest(oldManifest)+' 1\\t1\\tpackage-lock.json';
+  const output=join(root,'proposal');
+  await writeLockProposal({original,approved,next,packageJson,upstream,oldManifest,oldPatch,run,output});
+  const manifest=await readFile(join(output,'upstream-lock-exception.json'));
+  const patch=await readFile(join(output,'upstream-package-lock.patch'));
+  const {preparation,oldStat,newStat}=JSON.parse(await readFile(join(output,'review.json')));
+  assert.equal(preparation.sha256,digest(run.replace(digest(oldManifest),digest(manifest)).replace(oldStat,newStat)));
+  const item={upstream,lockException:{},runtimePreparations:[]};
+  const input={item,sourceSha:SHA,directory:root,manifest,patch,verifyRelease:async()=>({sha:SHA})};
+  await writeFile(join(root,'package.json'),packageJson);
+  await writeFile(join(root,'package-lock.json'),next);
+  await assert.rejects(effectiveLock(input),/LOCK_EXCEPTION_MANIFEST_HASH/);
+  item.runtimePreparations.push(preparation);
+  await effectiveLock(input);
+  assert.deepEqual(await readFile(join(root,'package-lock.json')), rebaseLock(original,approved,next));
+});
+
+test('administrator upgrade snapshots generate a proposal, reject stale approval, and verify retirement separately',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'settings-upgrade-'));
+  t.after(()=>rm(directory,temporaryDirectoryCleanup));
+  const output=join(directory,'lock-proposal'),file=join(directory,'package-lock.json');
+  const encode=value=>Buffer.from(JSON.stringify(value)+'\n');
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const bytes=packages=>encode({lockfileVersion:3,packages:{'':{},...packages}});
+  const fixed={demo:{version:'1.0.1'}}, original=bytes({}), approved=bytes(fixed), next=bytes({other:{version:'2.0.0'}});
+  const oldPatch=Buffer.from('diff --git a/package-lock.json b/package-lock.json\n--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-'+original+'+'+approved);
+  const packageJson=Buffer.from('{}'), upstream=policy.administrators[0].upstream;
+  const manifest=encode({schemaVersion:2,upstream,originalLockSha256:digest(original),effectiveLockSha256:digest(approved),
+    packageJsonSha256:digest(packageJson),patchSha256:digest(oldPatch)});
+  const code='echo '+digest(manifest)+' 1\\t1\\tpackage-lock.json';
+  const prep={phase:'after-install',directory:'.safe-settings-code',sha256:digest(code),manifestSha256:digest(manifest)};
+  const item={...policy.administrators[0],lockException:{...policy.administrators[0].lockException},runtimePreparations:[prep]};
+  const [root,tools]=syncFixture().jobs.sync.steps;
+  function source(sha,tag,apply){
+    const checkout={uses:'actions/checkout@'+SHA,with:{repository:upstream,ref:sha,path:prep.directory}};
+    const steps=[root,checkout,tools];
+    if(apply)steps.push({shell:'bash','working-directory':prep.directory,run:code});
+    steps.push({run:'npm ci --ignore-scripts --no-audit --no-fund'},{run:'npm run full-sync'});
+    const workflow=YAML.stringify({jobs:{sync:{defaults:{run:{'working-directory':prep.directory}},steps}}});
+    return upstreamReference(workflow.replace('ref: '+sha,'ref: '+sha+' # '+tag),item);
+  }
+  const old=source(SHA,'3.0.1',true), update=source(OTHER,'3.0.2',true);
+  async function get(path){
+    for(const s of [old,update]){
+      if(path.endsWith('/releases/tags/'+s.tag))return {tag_name:s.tag,draft:false,prerelease:false};
+      if(path.endsWith('/git/ref/tags/'+s.tag))return {ref:'refs/tags/'+s.tag,object:{type:'commit',sha:s.sha}};
+      if(path.endsWith('/git/trees/'+s.sha))return {truncated:false,tree:['package.json','package-lock.json'].map(path=>({path,type:'blob',mode:'100644'}))};
+    }
+    assert.fail(path);
+  }
+  const common={directory,output,event:'pull_request',item,manifest,patch:oldPatch,get};
+  await writeFile(join(directory,'package.json'),packageJson);await writeFile(file,original);
+  const base=await reviewLockSnapshot({...common,side:'base',source:old});
+  assert.deepEqual(base.effective,approved);
+  await writeFile(file,next);
+  const head={...common,side:'head',source:update,base};
+  await assert.rejects(reviewLockSnapshot(head),/LOCK_EXCEPTION_ORIGINAL_HASH/);
+  for(const name of ['review.json','upstream-package-lock.patch','upstream-lock-exception.json'])assert.ok((await readFile(join(output,name))).length);
+  assert.deepEqual(await readFile(file),next);
+  const removal={...head,manifest:null,patch:null};
+  await assert.rejects(reviewLockSnapshot(removal),/LOCK_EXCEPTION_REMOVAL_STEP/);
+  removal.source=source(OTHER,'3.0.2',false);
+  await assert.rejects(reviewLockSnapshot(removal),/LOCK_EXCEPTION_REMOVAL_REVIEW/);
+  const receipt=JSON.parse(await readFile(join(output,'review.json')));
+  assert.equal(receipt.absorbed,false);
+  const {status,absorbed,...binding}=receipt;
+  item.lockException.reviewedRemovals=[{...binding,sourceSha:SHA}];
+  await assert.rejects(reviewLockSnapshot(removal),/LOCK_EXCEPTION_REMOVAL_REVIEW/);
+  item.lockException.reviewedRemovals=[binding];
+  assert.equal((await reviewLockSnapshot(removal)).exception,null);
+  delete item.lockException.reviewedRemovals;
+  await writeFile(file,bytes({...fixed,other:{version:'2.0.0'}}));
+  assert.equal((await reviewLockSnapshot(removal)).exception,null);
+  assert.equal(JSON.parse(await readFile(join(output,'review.json'))).absorbed,true);
 });
