@@ -11,7 +11,7 @@ export async function verifyToolchain(root = process.cwd(), runtimeRoot = root) 
   const inventory = JSON.parse(result.stdout);
   const npmKey = Object.hasOwn(inventory, 'npm:npm') ? 'npm:npm' : 'npm';
   if (npmKey !== 'npm' && Object.hasOwn(inventory, 'npm')) throw new Error('duplicate locked npm tools');
-  for (const tool of ['node', npmKey, 'github:jdx/jactionlint', 'aqua:koalaman/shellcheck', 'python', 'aqua:astral-sh/ruff',
+  for (const tool of ['node', npmKey, 'github:jdx/arbitre', 'aqua:koalaman/shellcheck', 'python', 'aqua:astral-sh/ruff',
     'aqua:astral-sh/uv', 'aqua:zizmorcore/zizmor', 'aqua:cli/cli',
     'aqua:lycheeverse/lychee', 'aqua:oras-project/oras', 'aqua:anchore/syft']) {
     const entries = inventory[tool];

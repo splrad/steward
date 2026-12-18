@@ -505,8 +505,11 @@ test('validator compares the exact local execution graph in both trees and accep
   await file('.npmrc','engine-strict=false\n');
   const npmPolicy=commit();
   assert.deepEqual((await compareValidatorSources(directory,graph,npmPolicy)).files,['.npmrc']);
+  await file('.github/arbitre.yaml','profile: correctness\n');
+  const scannerPolicy=commit();
+  assert.deepEqual((await compareValidatorSources(directory,npmPolicy,scannerPolicy)).files,['.github/arbitre.yaml']);
   await file('config/review/security-common.md','updated\n');
-  assert.deepEqual((await compareValidatorSources(directory,npmPolicy,commit())).files,['config/review/security-common.md']);
+  assert.deepEqual((await compareValidatorSources(directory,scannerPolicy,commit())).files,['config/review/security-common.md']);
   git('update-ref','refs/remotes/origin/steward/validated-controller',graph);
   git('checkout','--detach','-q',script);
   assert.equal(validationController(directory,script),graph);

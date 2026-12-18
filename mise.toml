@@ -5,7 +5,7 @@ node = "core:node"
 # Prefer the locked npm executable over the copy bundled with Node.
 "npm:npm" = "latest"
 node = "latest"
-"github:jdx/jactionlint" = "latest"
+"github:jdx/arbitre" = "latest"
 "aqua:koalaman/shellcheck" = "latest"
 "aqua:astral-sh/uv" = "latest"
 python = "latest"

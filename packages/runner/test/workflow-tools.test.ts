@@ -17,10 +17,10 @@ vi.mock('node:child_process', async importOriginal => {
     state.calls.push({ command, args, env: options.env });
     if (state.missing && command === 'mise') return { status: 0, stdout: '{}', stderr: '' };
     const lookup = command === 'mise' && (JSON.stringify(args) === '["ls","--json"]'
-      || (args.length === 2 && args[0] === 'which' && ['jactionlint','zizmor','shellcheck','ruff'].includes(args[1]!)));
+      || (args.length === 2 && args[0] === 'which' && ['arbitre','zizmor','shellcheck','ruff'].includes(args[1]!)));
     const base = process.env.MISE_DATA_DIR;
     const scanner = !!base && resolve(command).startsWith(resolve(base) + (process.platform === 'win32' ? '\\' : '/'))
-      && /(?:jactionlint|zizmor|shellcheck|ruff)(?:\.exe)?$/.test(command)
+      && /(?:arbitre|zizmor|shellcheck|ruff)(?:\.exe)?$/.test(command)
       && (args[0] === '--profile' || args[0] === '--version' || args[0] === '--offline');
     if (!lookup && !scanner) throw new Error('TEST_SUBPROCESS_DENIED');
     if (args[0] === '--offline' && state.diagnostic) return { ...state.diagnostic, stderr: '' };
@@ -59,7 +59,12 @@ async function fixture(text: string) {
 it('executes both locked tools without candidate configuration or credentials', async () => {
   const root = await fixture(clean);
   await writeFile(join(root, 'mise.toml'), '[env]\nTOKEN="candidate"\n');
-  await expect(scanWorkflows(root, ['.github/workflows/test.yml'])).resolves.toMatchObject({results: [{status: 0}, {status: 0}]});
+  const scan = await scanWorkflows(root, ['.github/workflows/test.yml']);
+  expect(scan).toMatchObject({versions: {arbitre: expect.any(String)}, results: [{status: 0}, {status: 0}]});
+  const scanner = scan.results[0]!;
+  expect(scanner.executable).toMatch(/[/\\]arbitre(?:\.exe)?$/);
+  expect(scanner.args).toContain('--config-file');
+  expect(scanner.args[scanner.args.indexOf('--config-file') + 1]).toBe(resolve('.github/arbitre.yaml'));
   expect(state.calls.some(call => call.args[0] === '--offline')).toBe(true);
   expect(state.calls.some(call => call.args.includes('--ruff'))).toBe(true);
   expect(state.calls.every(call => !call.args.includes('--pyflakes'))).toBe(true);
@@ -93,8 +98,8 @@ it.each(['invalid-queue', 'max-cancel', 'context', 'needs', 'duplicate-yaml', 's
   if (kind === 'shellcheck') d.jobs.test.steps = [{ shell: 'bash', run: 'echo $UNQUOTED' }];
   if (kind === 'ruff') d.jobs.test.steps = [{ shell: 'python', run: 'print(undefined_name)' }];
   const root = await fixture(YAML.stringify(d) + (kind === 'duplicate-yaml' ? 'name: duplicate\n' : ''));
-  await writeFile(join(root, '.github/jactionlint.yaml'), 'profile: correctness\nignores: [".*"]\n');
-  await expect(scanWorkflows(root, await discoverWorkflowFiles(root))).rejects.toThrow(/jactionlint.*failed/);
+  await writeFile(join(root, '.github/arbitre.yaml'), 'profile: correctness\nignores: [".*"]\n');
+  await expect(scanWorkflows(root, await discoverWorkflowFiles(root))).rejects.toThrow(/arbitre.*failed/);
 }, 120000);
 it.each(['valid', 'input', 'secret', 'local-action'])('discovers and validates local calls: %s', async kind => {
   const root = await fixture('name: Caller\non: pull_request\npermissions:\n  contents: read\njobs:\n  call:\n    uses: $/.github/workflows/called.yml\n    with:\n      message: hello\n');
@@ -147,7 +152,7 @@ runs:
   const paths = await discoverWorkflowFiles(root);
   expect(paths).toEqual(['.github/workflows/called.yml', '.github/workflows/test.yml', 'actions/nested/action.yml']);
   if (kind === 'valid') await expect(scanWorkflows(root, paths)).resolves.toMatchObject({results: [{status: 0}, {status: 0}]});
-  else await expect(scanWorkflows(root, paths)).rejects.toThrow(/jactionlint.*failed/);
+  else await expect(scanWorkflows(root, paths)).rejects.toThrow(/arbitre.*failed/);
 }, 120000);
 it('discovers additions, renames and removals independently of candidate catalog data', async () => {
   const root = await fixture(clean);
@@ -164,7 +169,7 @@ it.each(["github.event['pull_request']['title']", "github['event'].pull_request.
   const text = clean.replace('on: pull_request', 'on:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      command:\n        type: string')
     .replace('echo safe', `echo "\${{ ${expression} }}" # zizmor: ignore[template-injection]`);
   const root = await fixture(text);
-  await expect(scanWorkflows(root, await discoverWorkflowFiles(root))).rejects.toThrow(/jactionlint.*failed|zizmor.*failed/);
+  await expect(scanWorkflows(root, await discoverWorkflowFiles(root))).rejects.toThrow(/arbitre.*failed|zizmor.*failed/);
 }, 120000);
 it.each(['unpinned', 'checkout-credentials', 'excessive-permission'])('native security scan rejects %s', async kind => {
   const d = YAML.parse(clean);
@@ -202,7 +207,7 @@ it.each(['yaml', 'injection', 'ignored'])('real scanners reject %s', async kind 
   else text = text.replace('echo safe', 'echo "${{ github.event.pull_request.title }}" # zizmor: ignore[template-injection]');
   const root = await fixture(text);
   await writeFile(join(root, 'zizmor.yml'), 'rules:\n  template-injection:\n    ignore: [test.yml]\n');
-  await expect(scanWorkflows(root, ['.github/workflows/test.yml'])).rejects.toThrow(/jactionlint.*failed|zizmor.*failed|invalid YAML/);
+  await expect(scanWorkflows(root, ['.github/workflows/test.yml'])).rejects.toThrow(/arbitre.*failed|zizmor.*failed|invalid YAML/);
 }, 120000);
 it('fails closed without installed locked tools', async () => {
   state.missing = true;
@@ -222,10 +227,10 @@ it('retains max queues at workflow and job level through both real scanners', as
   expect(state.calls.some(call => call.args.includes('--ruff'))).toBe(true);
   expect(state.calls.every(call => !call.args.includes('--pyflakes'))).toBe(true);
 }, 120000);
-it('still blocks unrelated actionlint errors alongside a valid queue', async () => {
+it('still blocks unrelated arbitre errors alongside a valid queue', async () => {
   const root = await fixture(clean.replace('jobs:', 'concurrency:\n  group: workflow\n  queue: max\njobs:')
     .replace('echo safe', 'echo "${{ unknown.value }}"'));
-  await expect(scanWorkflows(root, ['.github/workflows/test.yml'])).rejects.toThrow(/jactionlint.*failed/);
+  await expect(scanWorkflows(root, ['.github/workflows/test.yml'])).rejects.toThrow(/arbitre.*failed/);
 }, 120000);
 
 async function legacyTitle() {
@@ -261,7 +266,7 @@ it.each(['title-path','promotion-path','wrong-trigger','other-finding'])('reject
   const root=await fixture(YAML.stringify(document));
   if(!kind.endsWith('-path'))await rename(join(root,'.github/workflows/test.yml'),join(root,'.github/workflows/governance-promotion.yml'));
   if(kind==='other-finding')await writeFile(join(root,'.github/workflows/unsafe.yml'),clean.replace('echo safe','echo "${{ github.head_ref }}"'));
-  await expect(scanWorkflows(root,await discoverWorkflowFiles(root))).rejects.toThrow(/zizmor.*failed|jactionlint.*failed/);
+  await expect(scanWorkflows(root,await discoverWorkflowFiles(root))).rejects.toThrow(/zizmor.*failed|arbitre.*failed/);
 },120000);
 
 it('accepts a normal additional promotion job without a duplicate YAML contract',async()=>{
@@ -303,7 +308,7 @@ it.each(['other-path','pull_request_target','other-finding'])('retains native la
   const root=await fixture(text),path=kind==='other-path'?'.github/workflows/test.yml':'.github/workflows/pr-labeler.yml';
   if(kind!=='other-path')await rename(join(root,'.github/workflows/test.yml'),join(root,path));
   if(kind==='other-finding')await writeFile(join(root,'.github/workflows/unsafe.yml'),clean.replace('echo safe','echo "${{ github.head_ref }}"'));
-  await expect(scanWorkflows(root,await discoverWorkflowFiles(root))).rejects.toThrow(/zizmor.*failed|jactionlint.*failed/);
+  await expect(scanWorkflows(root,await discoverWorkflowFiles(root))).rejects.toThrow(/zizmor.*failed|arbitre.*failed/);
 },120000);
 
 it.each(['registered','template-copy','other-trigger','additional-finding','other-repository','no-identity','other-position'])('limits the central maintenance decision to the exact native finding: %s',async kind=>{
