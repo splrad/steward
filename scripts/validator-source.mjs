@@ -6,7 +6,7 @@ import YAML from 'yaml';
 import {validatorPath} from './required-workflow-binding.mjs';
 
 const roots=['package.json','package-lock.json','npm-shrinkwrap.json','.npmrc',
-  'mise.toml','mise.lock','.mise/','.github/jactionlint.yaml'];
+  'mise.toml','mise.lock','.mise/','.github/arbitre.yaml'];
 const policyPaths=/(?:^|[\s"'(])(?:\.\/)?policy\/([\w./-]+)/g;
 const actionPaths=/\$\{\{\s*github\.action_path\s*\}\}\/([\w./-]+)/g;
 const directCommands=/(?:^|[;&|])\s*\.\/([\w./-]+)/g;

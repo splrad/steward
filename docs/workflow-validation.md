@@ -6,7 +6,9 @@
 
 Product CI 证据绑定工作流、提交、Run 和 attempt。已完成的 Run 在原 attempt 内有界复读。Actions 作业清单须与该 Run 的 GitHub Checks 作业逐项对应，并连续两次覆盖此前已观察到的本次作业。重跑时用 GitHub 的作业 ID 和 attempt 归属排除旧检查，保留平台归入本次重跑的继承作业。已见检查的 attempt 待确认时继续复读。身份冲突、作业明确失败、等待耗尽或读取期间 attempt 改变均阻断验证。
 
-jactionlint、ShellCheck、Ruff 与 zizmor 使用中央锁定工具扫描真实 YAML。候选的忽略配置不能关闭检查。普通 PR 标题使用 `pull_request`，基于 PR 元数据贴标的官方 Labeler 由 zizmor 原生识别。扫描保留原始诊断、退出码和其他失败，并直接支持 queue 和 `job.workflow_*`。
+arbitre、ShellCheck、Ruff 与 zizmor 使用中央锁定工具扫描真实 YAML。候选的忽略配置不能关闭检查。普通 PR 标题使用 `pull_request`，基于 PR 元数据贴标的官方 Labeler 由 zizmor 原生识别。扫描保留原始诊断、退出码和其他失败，并直接支持 queue 和 `job.workflow_*`。
+
+扫描工具升级时，若上游变更了仓库、可执行文件名或安装包命名，先核对官方发行说明和两平台的发行资产。Steward 的源码 CI 从 PR 基线读取校验脚本。涉及工具更名时，先让基线能验证新旧工具的对应关系，再同步更新 mise 声明和锁、扫描命令、配置文件及验证器跟踪的路径。检查两平台实际执行的新程序、版本和诊断结果。
 
 治理提升和中央维护的已审触发器按各自文件和事件位置核验。中央维护决定 `E11-CENTRAL-MAINTENANCE-WORKFLOW-RUN-20261118` 仅在原生事件已绑定中央仓 ID 1296724484 时接受 `.github/workflows/maintenance-event.yml` 的 `on.workflow_run` 主位置产生的原生 `dangerous-triggers` 诊断。其他仓、无仓身份的本地扫描、其他路径、事件、诊断、解析错误和工具失败仍阻断采用。维护接收器的来源、分支、权限、写入及暂停保护须随其实现独立审查。关于治理提升的既有决定见[治理提升](governance-promotion.md)。
 
