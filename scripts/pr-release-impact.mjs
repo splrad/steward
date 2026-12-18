@@ -3,6 +3,7 @@ import { appendFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Octokit } from '@octokit/rest';
+import { diffWordsWithSpace, parsePatch } from 'diff';
 import apiVersion from '../config/github-api.json' with { type: 'json' };
 import { classificationLocator, deferClassification, finishRetry, readRetryTarget, subscriptionClient } from './subscription-model.mjs';
 import { nativeReleaseApp } from '../packages/runner/dist/index.js';
@@ -31,15 +32,78 @@ export function impactTarget(payload) {
     title: pr.title, body: pr.body ?? '' };
 }
 
-// A truncated or binary patch cannot establish that the entire change is internal.
-function completeFiles(pr, files) {
-  return files.length > 0 && files.length === pr.changed_files &&
-    files.every(file => {
-      if (typeof file.patch !== 'string') return false;
-      const lines = file.patch.split('\n');
-      return lines.filter(line => line.startsWith('+')).length === file.additions &&
-        lines.filter(line => line.startsWith('-')).length === file.deletions;
-    });
+function completePatch(file, patch = file.patch) {
+  if (typeof patch !== 'string' || !patch) return false;
+  const lines = patch.split('\n');
+  return lines.filter(line => line.startsWith('+')).length === file.additions &&
+    lines.filter(line => line.startsWith('-')).length === file.deletions;
+}
+
+// Minified bundles can repeat megabytes of unchanged text in a single +/- line.
+// Retain every edit and enough adjacent context to locate it in the pinned comparison.
+function compactHunk({oldStart, newStart, lines}) {
+  function side(sign) {
+    const parts = [];
+    for (const [i, line] of lines.entries()) {
+      if (line.startsWith(sign) || line.startsWith(' ')) {
+        parts.push(line.slice(1), lines[i+1]?.startsWith('\\') ? '' : '\n');
+      }
+    }
+    return parts.join('');
+  }
+  const before = side('-'), after = side('+');
+  const changes = diffWordsWithSpace(before, after, {timeout:5000, maxEditLength:4096});
+  if (!changes || changes.filter(c => !c.added).map(c => c.value).join('') !== before ||
+      changes.filter(c => !c.removed).map(c => c.value).join('') !== after) throw Error('IMPACT_INCOMPLETE_DIFF');
+  const edits = changes.map(({added, removed, value}) => {
+    if (added) return {insert:value};
+    if (removed) return {delete:value};
+    if (value.length <= 160) return {equal:value};
+    return {prefix:value.slice(0,80), unchangedCodeUnits:value.length-160, suffix:value.slice(-80)};
+  });
+  return {oldStart, newStart, edits};
+}
+
+function recoverPatch(file, section) {
+  const {filename, previous_filename:previous, status, sha} = file;
+  if (!section || section.includes('\0')) throw Error('IMPACT_INCOMPLETE_DIFF');
+  if (status === 'renamed' && previous && file.additions === 0 && file.deletions === 0 &&
+      section === `similarity index 100%\nrename from ${previous}\nrename to ${filename}\n`) return section;
+  const index = /^index [a-f0-9]{7,40}\.\.([a-f0-9]{7,40}) 100(?:644|755)\n/.exec(section);
+  if (status !== 'modified' || !index || !/^[a-f0-9]{40}$/.test(sha) || !sha.startsWith(index[1])) {
+    throw Error('IMPACT_INCOMPLETE_DIFF');
+  }
+  const header = index[0] + `--- a/${filename}\n+++ b/${filename}\n`;
+  const patch = section.slice(header.length);
+  if (!section.startsWith(header) || !patch.startsWith('@@ ') || !completePatch(file, patch)) {
+    throw Error('IMPACT_INCOMPLETE_DIFF');
+  }
+  const parsed = parsePatch(section);
+  if (parsed.length !== 1 || !parsed[0].hunks.length) throw Error('IMPACT_INCOMPLETE_DIFF');
+  if (patch.length <= 65536) return patch;
+  return {format:'ordered text edits per hunk', hunks:parsed[0].hunks.map(compactHunk)};
+}
+
+// GitHub can omit individual patches even when its immutable comparison is complete.
+export async function impactFiles(pr, io) {
+  const files = await io.files();
+  if (!files.length || files.length !== pr.changed_files || new Set(files.map(f => f.filename)).size !== files.length) {
+    throw Error('IMPACT_INCOMPLETE_DIFF');
+  }
+  if (files.every(file => completePatch(file))) return files;
+  const diff = await io.compare(pr.base.sha, pr.head.sha);
+  if (typeof diff !== 'string' || !diff.endsWith('\n')) throw Error('IMPACT_INCOMPLETE_DIFF');
+  const sections = new Map();
+  for (const section of diff.split(/^diff --git /m).slice(1)) {
+    const end = section.indexOf('\n'), name = section.slice(0, end);
+    if (end < 0 || sections.has(name)) throw Error('IMPACT_INCOMPLETE_DIFF');
+    sections.set(name, section.slice(end+1));
+  }
+  return files.map(file => {
+    if (completePatch(file)) return file;
+    const key = `a/${file.previous_filename ?? file.filename} b/${file.filename}`;
+    return {...file, patch:recoverPatch(file, sections.get(key))};
+  });
 }
 
 export async function classifyPull(target, io, classify) {
@@ -74,20 +138,18 @@ export async function classifyPull(target, io, classify) {
   if (before.pr.title !== target.title || (before.pr.body ?? '') !== target.body) return 'superseded';
   let decision;
   try {
-    const files = await io.files();
-    if (completeFiles(before.pr, files)) {
-      const readme = await io.readme(before.pr.base.sha);
-      if (readme.trim() || target.description.trim()) {
-        const latest = await state();
-        if (!latest || latest.manual || latest.eventId !== before.eventId || latest.pr.base.sha !== before.pr.base.sha ||
-            latest.pr.title !== target.title || (latest.pr.body ?? '') !== target.body) return 'superseded';
-        const {text} = await classify(JSON.stringify({ project: target.description, readme, title: before.pr.title,
-          body: before.pr.body, files: files.map(({filename,previous_filename,status,patch}) => ({filename,previous_filename,status,patch})) }));
-        const result = JSON.parse(text);
-        if (!['internal','eligible'].includes(result?.decision) || typeof result.reason !== 'string' || !result.reason.trim())
-          throw Error('IMPACT_RESULT');
-        decision = result.decision;
-      }
+    const files = await impactFiles(before.pr, io);
+    const readme = await io.readme(before.pr.base.sha);
+    if (readme.trim() || target.description.trim()) {
+      const latest = await state();
+      if (!latest || latest.manual || latest.eventId !== before.eventId || latest.pr.base.sha !== before.pr.base.sha ||
+          latest.pr.title !== target.title || (latest.pr.body ?? '') !== target.body) return 'superseded';
+      const {text} = await classify(JSON.stringify({ project: target.description, readme, title: before.pr.title,
+        body: before.pr.body, files: files.map(({filename,previous_filename,status,patch}) => ({filename,previous_filename,status,patch})) }));
+      const result = JSON.parse(text);
+      if (!['internal','eligible'].includes(result?.decision) || typeof result.reason !== 'string' || !result.reason.trim())
+        throw Error('IMPACT_RESULT');
+      decision = result.decision;
     }
   } catch (error) {
     if (['WAIT_AUTH','WAIT_QUOTA'].includes(error.message)) throw error;
@@ -112,6 +174,13 @@ export async function classifyPull(target, io, classify) {
   return decision;
 }
 
+export async function comparisonDiff(client, repository, base, head) {
+  const {data} = await client.rest.repos.compareCommitsWithBasehead({
+    ...repository, basehead:base+'...'+head, mediaType:{format:'diff'}, request:{parseSuccessResponseBody:false},
+  });
+  return new TextDecoder('utf-8',{fatal:true}).decode(await new Response(data).arrayBuffer());
+}
+
 function impactIO(target, token) {
   const client = new Octokit({ auth: token, request: {headers:{'x-github-api-version':apiVersion.version}},
     log: { debug(){}, info(){}, warn(){}, error(){} } });
@@ -121,6 +190,7 @@ function impactIO(target, token) {
     pull: async () => (await client.rest.pulls.get(pull)).data,
     events: () => client.paginate(client.rest.issues.listEvents, {...issue, per_page:100}),
     files: () => client.paginate(client.rest.pulls.listFiles, {...pull, per_page:100}),
+    compare: (base, head) => comparisonDiff(client, r, base, head),
     readme: async ref => {
       try {
         const {data} = await client.rest.repos.getReadme({...r,ref});
