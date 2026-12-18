@@ -260,7 +260,9 @@ test('release impact recovers an exact rename and all changes inside a minified 
   const files = async () => [rename, regular, bundle];
   const current = {base:{sha:'a'.repeat(40)},head:{sha:'c'.repeat(40)},changed_files:3};
   const repeated = 'x'.repeat(40000);
+  const note = 'diff --git a/note b/note\nnew file mode 100644\nindex 0000000..ccccccc\n--- /dev/null\n+++ b/note\n@@ -0,0 +1 @@\n+note\n';
   const raw = 'diff --git a/old.yaml b/new.yaml\nsimilarity index 100%\nrename from old.yaml\nrename to new.yaml\n'
+    + note
     + 'diff --git a/bundle.js b/bundle.js\nindex aaaaaaa..bbbbbbb 100644\n--- a/bundle.js\n+++ b/bundle.js\n'
     + `@@ -1 +1 @@\n-old(${repeated});left();�\n+replacement(${repeated});right();�\n`;
   const request = async options => {
@@ -278,7 +280,9 @@ test('release impact recovers an exact rename and all changes inside a minified 
   assert.deepEqual(edits.filter(c => c.insert).map(c => c.insert),['replacement','right']);
   assert.ok(edits.some(c => c.unchangedCodeUnits > 39000));
   assert.ok(JSON.stringify(recovered).length < 2000);
-  for (const bad of [raw.replace('100%','99%'), raw.replace('rename from old','rename from other'),
+  const extra = note.replaceAll('note','public');
+  for (const bad of [raw+extra,raw.replace(note,''),raw.replace(note,extra),raw+note,
+    raw.replace('100%','99%'), raw.replace('rename from old','rename from other'),
     raw.replace('bbbbbbb','ccccccc'), raw.replace('a/bundle.js','a/other.js'),raw.replace('@@ -1','@@ -1,4'),
     raw.slice(0,raw.indexOf('+replacement')), raw+'diff --git a/old.yaml b/new.yaml\n',
     raw.replace('old(', 'old\0('),raw.replace('--- a/bundle.js','Binary files differ')]) {

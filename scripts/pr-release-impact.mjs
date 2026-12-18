@@ -92,17 +92,21 @@ export async function impactFiles(pr, io) {
   }
   if (files.every(file => completePatch(file))) return files;
   const diff = await io.compare(pr.base.sha, pr.head.sha);
-  if (typeof diff !== 'string' || !diff.endsWith('\n')) throw Error('IMPACT_INCOMPLETE_DIFF');
+  if (typeof diff !== 'string' || !diff.startsWith('diff --git ') || !diff.endsWith('\n')) throw Error('IMPACT_INCOMPLETE_DIFF');
   const sections = new Map();
   for (const section of diff.split(/^diff --git /m).slice(1)) {
     const end = section.indexOf('\n'), name = section.slice(0, end);
-    if (end < 0 || sections.has(name)) throw Error('IMPACT_INCOMPLETE_DIFF');
+    if (end < 0 || end === section.length-1 || sections.has(name)) throw Error('IMPACT_INCOMPLETE_DIFF');
     sections.set(name, section.slice(end+1));
   }
+  // Both GitHub views must describe exactly the same files, including those already carrying a patch.
+  const key = file => `a/${file.previous_filename ?? file.filename} b/${file.filename}`;
+  const expected = new Set(files.map(key));
+  if (expected.size !== files.length || sections.size !== expected.size ||
+      [...expected].some(name => !sections.has(name))) throw Error('IMPACT_INCOMPLETE_DIFF');
   return files.map(file => {
     if (completePatch(file)) return file;
-    const key = `a/${file.previous_filename ?? file.filename} b/${file.filename}`;
-    return {...file, patch:recoverPatch(file, sections.get(key))};
+    return {...file, patch:recoverPatch(file, sections.get(key(file)))};
   });
 }
 
