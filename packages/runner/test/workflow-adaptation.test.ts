@@ -52,6 +52,24 @@ it('installs locked artifacts only from the selected Steward checkout', async ()
   }
 });
 
+it('uses the policy-verified test root for both scanner tests and inventory checks', async () => {
+  const {jobs} = YAML.parse(await readFile('.github/workflows/steward-source.yml', 'utf8'));
+  const steps = jobs.test.steps;
+  const locks = steps.findIndex((step: any) => step.id === 'locks');
+  expect(steps[locks].run).toContain('python policy/scripts/steward-ci-candidate.py full-lock');
+  const install = steps.findIndex((step: any) => step.run === 'mise install --locked github:jdx/arbitre');
+  expect(install).toBeGreaterThan(locks);
+  expect(steps[install]).toMatchObject({
+    if: "steps.locks.outputs.test-root == 'arbitre-tests'",
+    'working-directory': 'arbitre-tests',
+    env: { MISE_GLOBAL_CONFIG_FILE: '${{ github.workspace }}/arbitre-tests/mise.toml',
+      MISE_SAFE: '1', MISE_LOCKED_VERIFY_PROVENANCE: '1' },
+  });
+  const full = steps.findIndex((step: any) => step.id === 'full-tests');
+  expect(full).toBeGreaterThan(install);
+  expect(steps[full].env.STEWARD_TEST_TOOLCHAIN_ROOT).toBe("${{ github.workspace }}/${{ steps.locks.outputs.test-root || 'policy' }}");
+  expect(steps[full].run).toContain('verify:config -- --toolchain-root "$STEWARD_TEST_TOOLCHAIN_ROOT"');
+});
 it('uses platform workflow provenance and readonly validation jobs',async()=>{
   const d=YAML.parse(await readFile('.github/workflows/pr-validation-native.yml','utf8'));
   for(const [id,job] of Object.entries(d.jobs) as [string,any][])for(const step of job.steps){

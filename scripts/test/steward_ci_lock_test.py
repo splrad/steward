@@ -9,7 +9,7 @@ import runpy
 import subprocess
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "tools" / "template"))
@@ -19,6 +19,60 @@ candidate = runpy.run_path(str(Path(__file__).resolve().parents[1] / "steward-ci
 
 
 class LockContractTest(unittest.TestCase):
+    def test_arbitre_migration_is_one_way_and_uses_verified_policy_tools(self):
+        def lock(name, version, asset, digest):
+            key = f"github:jdx/{name}"
+            repo = f"jdx/{name}"
+            text = (f'lockfile_version = 3\n[[tools."{key}"]]\nversion = "{version}"\n'
+                    f'backend = "{key}"\nspecifiers = ["latest"]\n')
+            for index, (os_name, extension) in enumerate((("linux", "tar.gz"), ("windows", "zip"))):
+                text += (
+                    f'[tools."{key}"."platforms.{os_name}-x64"]\n'
+                    f'url = "https://github.com/{repo}/releases/download/v{version}/{name}_{version}_{os_name}_amd64.{extension}"\n'
+                    f'url_api = "https://api.github.com/repos/{repo}/releases/assets/{asset + index}"\n'
+                    f'checksum = "sha256:{digest * 63}{index}"\nprovenance = "github-attestations"\n'
+                )
+            return text.encode()
+
+        old = lock("jactionlint", "2.7.0", 10, "a")
+        new = lock("arbitre", "3.0.0", 20, "b")
+        config = b'[tools]\n"github:jdx/jactionlint" = "latest"\n'
+        updated = config.replace(b"jactionlint", b"arbitre")
+        blobs = {("policy", "base", "mise.toml"): config, ("target", "head", "mise.toml"): updated,
+                 ("policy", "base", "mise.lock"): old, ("target", "head", "mise.lock"): new}
+        verify = candidate["verify_other_locks"]
+        tool = tomllib.loads(new.decode())["tools"]["github:jdx/arbitre"][0]
+        asset = tool[candidate["rules"].PLATFORMS[int(os.name == "nt")]]
+        github = Mock(return_value={"browser_download_url": asset["url"]})
+        archive = Mock(return_value=asset["checksum"])
+        with FixtureTemporaryDirectory() as tmp, chdir(tmp), patch.dict(
+            os.environ, {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_OUTPUT": "outputs"}
+        ), patch.dict(
+            verify.__globals__, lock_blob=lambda *args: blobs[args], github_asset=github, verify_archive=archive
+        ):
+            Path("policy/.mise/locks").mkdir(parents=True)
+            verify("base", "head")
+            github.assert_called_once_with(asset["url_api"])
+            self.assertEqual(archive.call_args.args[0], asset)
+            self.assertEqual(Path("outputs").read_text().strip(), "test-root=arbitre-tests")
+            self.assertEqual(Path("arbitre-tests/mise.toml").read_bytes(), updated)
+            self.assertEqual(Path("arbitre-tests/mise.lock").read_bytes(), new)
+            blobs["target", "head", "mise.toml"] = updated + b'[env]\nEXTRA = "1"\n'
+            with self.assertRaisesRegex(ValueError, "tool declaration"):
+                verify("base", "head")
+
+        before = tomllib.loads(old.decode())
+        after = tomllib.loads(new.decode())
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            list(candidate["checked_records"](after, before))
+        for bad in (new.replace(b"3.0.0", b"2.7.2"), new.replace(b"arbitre_", b"other_"),
+                    new.replace(b"jdx/arbitre", b"other/arbitre"), new.replace(b"windows_amd64", b"linux_amd64"),
+                    new.replace(b"api.github.com/repos/jdx/arbitre", b"api.github.com/repos/jdx/jactionlint"),
+                    new.replace(b"github-attestations", b"none"), new.replace(b"sha256:", b"invalid:"),
+                    new + old.split(b"\n", 1)[1]):
+            with self.subTest(lock=bad), self.assertRaises(ValueError):
+                list(candidate["checked_records"](before, tomllib.loads(bad.decode())))
+
     def test_qualified_npm_preserves_the_supplier_contract(self):
         record = {"version": "12.2.3", "backend": "npm:npm", "specifiers": ["latest"],
                   "aube": {"path": ".mise/locks/npm/12.2.3", "digest": "sha256:" + "a" * 64}}
