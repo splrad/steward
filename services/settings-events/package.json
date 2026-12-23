@@ -12,9 +12,9 @@
     "jose": "6.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "2.0.3",
+    "@cloudflare/vite-plugin": "2.2.0",
     "cf": "1.1.0",
-    "miniflare": "5.20261208.1",
+    "miniflare": "5.20261216.0",
     "vite": "8.4.3"
   }
 }
