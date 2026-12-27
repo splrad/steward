@@ -71,12 +71,25 @@ async function promotionStage(stage,operation,record) {
   }
 }
 
+// Keep rate-limit hints separate from the response body. Never copy arbitrary
+// headers, URLs or response text into the public promotion evidence.
+function retryHint(headers={}) {
+  const retry=headers['retry-after'];
+  const exhausted=headers['x-ratelimit-remaining']==='0';
+  if(retry==null&&!exhausted)return {};
+  const reset=Number(headers['x-ratelimit-reset'])*1000-Date.now();
+  const delay=retry==null?0:readRetryDelay({headers:new Headers({'retry-after':retry})});
+  const retryAfterMs=Math.max(delay,exhausted&&Number.isFinite(reset)?reset:0,0);
+  return {retryAfterMs:Number.isSafeInteger(retryAfterMs)&&retryAfterMs<=Number.MAX_SAFE_INTEGER-Date.now()
+    &&(retry!=null||retryAfterMs>0)?retryAfterMs:60000};
+}
+
 export function promotionIO(token,transport=fetch) {
   const client=new Octokit({auth:token,log:quiet,request:{fetch:transport,headers:{'x-github-api-version':apiVersion.version}}});
   client.hook.before('request',options=>{options.headers['x-github-api-version']=apiVersion.version;});
   return {graphql: (query,variables={})=>client.graphql(query,{...variables,request:{signal:AbortSignal.timeout(requestTimeoutMs)}}),async request(method,path,body){
     try {const r=await client.request(`${method} ${path}`,{...body,request:{signal:AbortSignal.timeout(requestTimeoutMs)}});return {status:r.status,value:r.data};}
-    catch(e){if(e.status)return {status:e.status,value:e.response?.data};throw Error('PROMOTION_TRANSPORT');}
+    catch(e){if(e.status)return {status:e.status,value:e.response?.data,...retryHint(e.response?.headers)};throw Error('PROMOTION_TRANSPORT');}
   }};
 }
 async function get(io,path,absent=false) {
@@ -354,8 +367,12 @@ export async function wakePublishedTemplate(io,published,assertCurrent,record) {
   await record({kind:'template-wake',status:'ACCEPTED'});
 }
 
+function promotionFailureCode(error) {
+  return /^(?:PROMOTION|CONTROLLER_SOURCE|CONTROLLER_VERSION|NATIVE_RULE_PARAMETERS|VALIDATOR(?:_SOURCE|_REVALIDATION)?)_[A-Z0-9_]+$/.test(error?.message??'')?error.message:'PROMOTION_UNAVAILABLE';
+}
+
 export async function recordPromotionFailure(error,record) {
-  const code=/^(?:PROMOTION|CONTROLLER_SOURCE|CONTROLLER_VERSION|NATIVE_RULE_PARAMETERS|VALIDATOR(?:_SOURCE|_REVALIDATION)?)_[A-Z0-9_]+$/.test(error?.message??'')?error.message:'PROMOTION_UNAVAILABLE';
+  const code=promotionFailureCode(error);
   await record({kind:'failure',code});throw Error(code);
 }
 
@@ -376,7 +393,16 @@ export async function publishPromotedSources(io,plan,target,appId,guard,record,r
 
 export async function main(env=process.env,transport=fetch) {
   const output=resolve(env.PROMOTION_EVIDENCE_DIRECTORY??'promotion-evidence');await mkdir(output,{recursive:true});
-  const record=evidenceRecorder(output);
+  const evidence=evidenceRecorder(output);
+  const record=async event=>{
+    await evidence(event);
+    if(event.kind==='validator-revalidation'&&event.deferred&&env.GITHUB_STEP_SUMMARY){
+      await appendFile(env.GITHUB_STEP_SUMMARY,'**PR revalidation deferred** — '+event.deferred+' pending. See the private revalidation journal.\n');
+    }
+    if(event.kind==='validator-revalidation-pull-error'){
+      process.stdout.write('::warning title=PR revalidation::'+event.code+' ('+event.category+', HTTP '+(event.httpStatus??'unknown')+'). See private revalidation journal.\n');
+    }
+  };
   const stage=(name,work)=>promotionStage(name,work,record);
   transport=promotionTransport(transport,record,env.GITHUB_TOKEN);
   try {
@@ -446,5 +472,8 @@ export async function main(env=process.env,transport=fetch) {
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   const execute=process.argv.length===2?main:process.argv.length===3&&process.argv[2]==='--check-source'?preflight:null;
   if(!execute){process.stderr.write('PROMOTION_ENTRY\n');process.exitCode=1;}
-  else execute().catch(()=>{process.stderr.write('PROMOTION_UNAVAILABLE\n');process.exitCode=1;});
+  else execute().catch(error=>{
+    const code=promotionFailureCode(error);
+    process.stderr.write(code+'\n');process.exitCode=1;
+  });
 }

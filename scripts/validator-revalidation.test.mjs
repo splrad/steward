@@ -10,6 +10,7 @@ import {discoverPulls,epoch,reconcileValidators,validatorJournal} from './valida
 import {compareValidatorSources} from './validator-source.mjs';
 import {validationController} from './validation-input.mjs';
 import {validatorPath} from './required-workflow-binding.mjs';
+import {promotionIO} from './governance-promotion.mjs';
 import {nativeReleaseApp} from '../packages/runner/dist/index.js';
 
 const previous='a'.repeat(40),validator='b'.repeat(40),head='c'.repeat(40),bot=301115370;
@@ -32,17 +33,40 @@ test('the shipped App bundle mints and revokes only the target repository revali
       const scope=JSON.parse(init.body);scopes.push(scope);
       return Response.json({token:'fixture-validator',expires_at:new Date(Date.now()+3600000).toISOString(),permissions:scope.permissions},{status:201});
     }
-    if(path==='/installation/repositories')return Response.json({total_count:1,repositories:[repo]});
+    if(path==='/installation/repositories')return Response.json({total_count:1,repositories:[{id:scopes.at(-1).repository_ids[0]}]});
     if(path==='/installation/token')return new Response(null,{status:204});
     assert.fail(path);
   });
   assert.equal(await app.forRepository(repo.id,async token=>token,'validator-revalidation'),'fixture-validator');
-  assert.equal(await app.forRepository(repo.id,async token=>token,'dependency-branch'),'fixture-validator');
+  // Replay a workflow file changed on both sides using the distributed issuer,
+  // real REST adapter and the same writer purpose used by promotion.
+  const f=fixture(),requestsToUpdate=[];
+  f.pr.user={id:49699333};
+  f.pr.head.ref='dependabot/github_actions/jdx/mise-action';
+  f.io.withBranchWriter=op=>app.forRepository(repo.id,token=>op(promotionIO(token,async(input,init)=>{
+    const url=new URL(input);
+    const compared=comparison(init.method,url.pathname+url.search,'d'.repeat(40),previous);
+    if(compared)return Response.json(compared.value);
+    assert.equal(url.pathname,path+'/pulls/32/update-branch');
+    assert.equal(init.method,'PUT');
+    requestsToUpdate.push(JSON.parse(init.body));
+    return scopes.at(-1).permissions.workflows==='write'
+      ?Response.json({},{status:202})
+      :Response.json({message:'Workflow write denied'},{status:403});
+  })),'dependency-branch');
+  assert.equal((await f.run()).pulls[0].reason,'synchronize');
+  assert.deepEqual(requestsToUpdate,[{expected_head_sha:head}]);
+  f.pr.head.sha='e'.repeat(40);
+  f.addRun(78,validator,'completed','success');
+  assert.equal((await f.run()).pulls.at(-1).run.job,780);
+  assert.equal(requestsToUpdate.length,1);
+  await app.forRepository(1447987054,async()=>{},'registration-write');
   assert.deepEqual(scopes,[
     {repository_ids:[repo.id],permissions:{metadata:'read',pull_requests:'write',actions:'read'}},
-    {repository_ids:[repo.id],permissions:{metadata:'read',contents:'write',pull_requests:'write'}},
+    {repository_ids:[repo.id],permissions:{metadata:'read',contents:'write',pull_requests:'write',workflows:'write'}},
+    {repository_ids:[1447987054],permissions:{metadata:'read',contents:'write',pull_requests:'write'}},
   ]);
-  assert.equal(requests.at(-1),'DELETE /installation/token');
+  assert.equal(requests.filter(x=>x==='DELETE /installation/token').length,3);
 });
 
 function fixture() {
@@ -188,7 +212,9 @@ test('refreshes only the bound bot branch and accepts the new native run after a
         throw Error('lost write response');
       },
     });
-    await assert.rejects(f.run(),/PULLS_PENDING/);
+    const lost=await f.run();
+    assert.equal(lost.pulls[0].status,'superseded');
+    assert.equal(lost.pulls[1].head,next);
     await f.run();
     f.runtime.now+=150_000;
     await f.run();
@@ -219,6 +245,130 @@ test('uses the live base for dependency updates even with loose required checks'
   }
 });
 
+function behindFixture(respond) {
+  const f=fixture(),updates=[];
+  f.pr.user={id:49699333};
+  f.pr.head.ref='dependabot/github_actions/jdx/mise-action';
+  f.runtime.now=1_000_000;
+  f.io.withBranchWriter=operation=>operation({request:async(method,url,body)=>{
+    const compared=comparison(method,url,'d'.repeat(40),previous,f.pr.head.sha);
+    if(compared)return compared;
+    assert.equal(method,'PUT');
+    assert.equal(url,path+'/pulls/32/update-branch');
+    assert.equal(body.expected_head_sha,f.pr.head.sha);
+    updates.push(body);
+    return respond(f,updates.length);
+  }});
+  return {...f,updates};
+}
+
+test('a workflow refusal stays private and pending without stopping independent work',async()=>{
+  const f=behindFixture(()=>({status:403,value:{message:'refusing to allow a GitHub App to update workflow private.yml without workflows permission'}}));
+  const entry=(await f.run()).pulls[0];
+  assert.equal(entry.status,'waiting');
+  assert.equal(entry.failure.httpStatus,403);
+  assert.equal(entry.failure.category,'permission');
+  assert.equal(entry.failure.code,'VALIDATOR_REVALIDATION_UPDATE_BRANCH');
+  assert.equal(f.updates.length,1);
+  assert.doesNotMatch(JSON.stringify(f.records),/private|\.yml|dependabot|refusing/);
+  assert.ok(f.records.some(row=>row.kind==='validator-revalidation-pull-error'&&row.httpStatus===403));
+  f.addRun(92,validator,'completed','success');
+  const recovered=(await f.run()).pulls[0];
+  assert.equal(recovered.status,'success');
+  assert.equal(recovered.failure,undefined);
+});
+
+test('a stale 422 is read back, tracks the new head and never repeats the mutation',async()=>{
+  const f=behindFixture(f=>{f.pr.head.sha='e'.repeat(40);return {status:422};});
+  const result=await f.run();
+  assert.deepEqual(result.pulls.map(x=>x.status),['superseded','waiting']);
+  assert.equal(f.updates.length,1);
+});
+
+test('short rate limit retries once after checking the current PR, head and native run',async()=>{
+  for(const mode of ['success','queue','existing','exhausted']){
+    const f=behindFixture((f,count)=>{
+      if(count===2&&mode==='success')return {status:202};
+      if(mode==='queue')f.runtime.mergeQueue=true;
+      if(mode==='existing')f.addRun(93,validator,'in_progress',null);
+      return {status:429,retryAfterMs:0};
+    });
+    const entry=(await f.run()).pulls[0];
+    assert.equal(f.updates.length,['success','exhausted'].includes(mode)?2:1);
+    if(mode==='success')assert.equal(entry.reason,'synchronize');
+    if(mode==='existing')assert.equal(entry.status,'in_progress');
+    if(mode==='exhausted')assert.equal(entry.failure.category,'rate-limit');
+  }
+});
+
+test('ambiguous update, denial and long cooldowns do not replay the write blindly',async()=>{
+  for(const [response,category] of [[{status:503},'server'],[{status:422},'validation'],[{status:403,retryAfterMs:600000},'rate-limit'],[null,'transport']]){
+    const f=behindFixture(()=>{if(!response)throw Error('private response');return response;});
+    const result=(await f.run()).pulls[0];
+    assert.equal(result.failure.category,category);
+    await f.run();
+    assert.equal(f.updates.length,1);
+    if(category==='rate-limit')assert.ok(result.notBefore>=f.runtime.now+600000);
+    assert.doesNotMatch(JSON.stringify(f.records),/private/);
+  }
+});
+
+test('the REST adapter preserves only bounded retry timing from GitHub response headers',async()=>{
+  for(const [status,headers,expected] of [
+    [403,{},undefined],[403,{'x-ratelimit-remaining':'0'},60000],
+    [429,{'retry-after':'7'},7000],[503,{'retry-after':'invalid'},60000],
+  ]){
+    const io=promotionIO('fixture-only',async()=>Response.json({message:'private'},{status,headers}));
+    const response=await io.request('PUT',path+'/pulls/32/update-branch',{expected_head_sha:head});
+    assert.equal(response.status,status);
+    assert.equal(response.retryAfterMs,expected);
+  }
+});
+
+test('a blocked workflow update still permits another PR to finish in the same journal',async()=>{
+  const f=behindFixture(()=>({status:403}));
+  await discoverPulls(f.app,f.ioFor,f.state);
+  f.state.pulls.push({...f.state.pulls[0],number:33});
+  await f.journal.load();
+  await f.journal.save(f.state);
+  const original=f.io.request;
+  f.io.request=async(method,url,...args)=>url===path+'/pulls/33'
+    ?{status:200,value:{...f.pr,number:33,state:'closed',merged:true}}:original(method,url,...args);
+  assert.deepEqual((await f.run()).pulls.map(row=>row.status),['waiting','superseded']);
+  assert.equal(f.records.at(-1).deferred,1);
+});
+
+test('a deferred PR does not mask a journal or promotion guard failure',async()=>{
+  for(const kind of ['guard','journal']){
+    const f=behindFixture(()=>({status:403}));
+    await discoverPulls(f.app,f.ioFor,f.state);
+    await f.journal.load();
+    await f.journal.save(f.state);
+    if(kind==='journal')f.journal.save=async()=>{throw Error('JOURNAL_WRITE');};
+    const guard=async()=>{if(kind==='guard')throw Error('MAIN_MOVED');};
+    await assert.rejects(reconcileValidators(f.state,f.app,f.ioFor,f.journal,guard,async()=>{}),/PULLS_PENDING/);
+    assert.equal(f.updates.length,kind==='guard'?0:1);
+  }
+});
+
+test('a temporary service error with a changed head is not retried on the successor',async()=>{
+  const f=behindFixture(f=>{f.pr.head.sha='e'.repeat(40);return {status:503,retryAfterMs:0};});
+  const result=await f.run();
+  assert.equal(f.updates.length,1);
+  assert.deepEqual(result.pulls.map(row=>row.status),['superseded','waiting']);
+});
+
+test('a failed PR readback stays pending and retains the original write error',async()=>{
+  const f=behindFixture(f=>{
+    const original=f.io.request;
+    f.io.request=async(method,url,...args)=>url===path+'/pulls/32'?{status:502}:original(method,url,...args);
+    return {status:422};
+  });
+  assert.equal((await f.run()).pulls[0].failure.httpStatus,422);
+  assert.deepEqual(f.records.filter(x=>x.kind==='validator-revalidation-pull-error').map(x=>x.httpStatus),[422,502]);
+  assert.equal(f.records.at(-1).deferred,1);
+});
+
 test('an unreadable live base or comparison never triggers a commit or update',async()=>{
   for(const bad of ['ref','comparison']){
     const f=fixture(),writes=[];
@@ -229,7 +379,7 @@ test('an unreadable live base or comparison never triggers a commit or update',a
       if(bad==='ref'||url.includes('/compare/'))return {status:404};
       return comparison(method,url,previous,previous);
     },graphql:async()=>writes.push('commit')});
-    await assert.rejects(f.run(),/PULLS_PENDING/);
+    assert.equal((await f.run()).pulls[0].failure.code,'VALIDATOR_REVALIDATION_BASE_READ');
     assert.deepEqual(writes,[]);
   }
 });
