@@ -212,6 +212,9 @@ async function mergeManaged(io,pr) {
 export async function reconcilePull(io,state,entry,save,guard,record,{draining=false,now=Date.now,readOnly=false}={}) {
   const root=prefix(entry.repo),path=`${root}/pulls/${entry.number}`,events=`${root}/issues/${entry.number}/events`;
   const observed=()=>pullOperation('PULL_READ',()=>get(io,path));
+  const readRun=pr=>pullOperation('RUN_READ',()=>matchingRun(io,pr,state.validator));
+  const readMergeState=pr=>pullOperation('MERGE_READ',()=>mergeManaged(io,pr));
+  const readTransition=()=>pullOperation('EVENTS_READ',()=>lastTransition(io,events));
   const change=async(status,more={})=>{
     delete entry.reason;
     delete entry.failure;
@@ -239,15 +242,15 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
   // A PREPARED write is a durable intent, including the last native state transition.
   // Only this App's later close authorizes a reopen. No fresh work starts while draining.
   if(entry.status==='prepared') {
-    const pr=await observed(),last=await lastTransition(io,events);
+    const pr=await observed(),last=await readTransition();
     if(pr.merged||last?.event==='merged')return supersede(pr);
     if(pr.state==='closed') {
       if(last?.id>entry.marker&&last.event==='closed'&&last.actor?.id===actorId){
         await guard();
-        const fresh=await observed(),transition=await lastTransition(io,events);
+        const fresh=await observed(),transition=await readTransition();
         if(fresh.state!=='closed'||fresh.merged||transition?.id!==last.id)return;
         const response=await mutate(io,path,'open');
-        const reopened=await observed(),after=await lastTransition(io,events);
+        const reopened=await observed(),after=await readTransition();
         if(reopened.state!=='open'||after?.event!=='reopened'||after.actor?.id!==actorId||after.id<=last.id)
           return record({kind:'validator-reopen-pending',response});
         entry.reopenEvent=after.id;
@@ -271,7 +274,7 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
   if(pr.state!=='open'||!exactPull(pr,entry))return supersede(pr);
   const binding=effectiveValidator(await scope(io,entry.repo,entry.base));
   check(binding===state.validator,'PULL_PIN_MOVED');
-  const run=await pullOperation('RUN_READ',()=>matchingRun(io,pr,state.validator));
+  const run=await readRun(pr);
   if(run)return observeRun(run);
   if(readOnly)return;
   if(entry.status==='in_progress')return record({kind:'validator-run-readback-pending'});
@@ -279,18 +282,18 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
   if(wait && !(wait==='base-behind' && dependencyBranch(pr)))return change('waiting',{reason:wait});
   if(entry.status==='reopened'||entry.reopenEvent)return record({kind:'validator-native-run-pending'});
   if(entry.notBefore>now())return record({kind:'validator-synchronize-run-pending'});
-  if(await pullOperation('MERGE_READ',()=>mergeManaged(io,pr)))return change('waiting',{reason:'merge-management'});
+  if(await readMergeState(pr))return change('waiting',{reason:'merge-management'});
   if(dependencyBranch(pr)){
     // Keep a bot PR open. Re-read its binding and any synchronize evidence before writing.
     await guard();
     const fresh=await observed();
     if(fresh.state!=='open'||!exactPull(fresh,entry)||!dependencyBranch(fresh))return supersede(fresh);
     check(effectiveValidator(await scope(io,entry.repo,entry.base))===state.validator,'PULL_PIN_MOVED');
-    const native=await pullOperation('RUN_READ',()=>matchingRun(io,fresh,state.validator));
+    const native=await readRun(fresh);
     if(native)return observeRun(native);
     const reason=revalidationWait(fresh);
     if(reason && reason!=='base-behind')return change('waiting',{reason});
-    if(await mergeManaged(io,fresh))return change('waiting',{reason:'merge-management'});
+    if(await readMergeState(fresh))return change('waiting',{reason:'merge-management'});
     const headline='ci: refresh required validation '+state.validator;
     await io.withBranchWriter(async writer=>{
       if(!await pullOperation('BASE_READ',()=>includesLiveBase(writer,root,entry.base,entry.head))){
@@ -310,16 +313,16 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
     return change('waiting',{reason:'synchronize',notBefore:now()+synchronizeGrace});
   }
   if(entry.status!=='prepared'){
-    const last=await lastTransition(io,events);
+    const last=await readTransition();
     await change('prepared',{marker:last?.id??0});
   }
   await guard();
-  const fresh=await observed(),last=await lastTransition(io,events);
+  const fresh=await observed(),last=await readTransition();
   if(fresh.state!=='open'||!exactPull(fresh,entry)||(last?.id??0)!==entry.marker)return;
   const freshWait=revalidationWait(fresh);
   if(freshWait)return change('waiting',{reason:freshWait});
-  if(await mergeManaged(io,fresh))return change('waiting',{reason:'merge-management'});
-  const native=await matchingRun(io,fresh,state.validator);
+  if(await readMergeState(fresh))return change('waiting',{reason:'merge-management'});
+  const native=await readRun(fresh);
   if(native)return observeRun(native);
   await change('prepared',{closeRequest:'pending'});
   const beforeClose=await observed();
@@ -327,7 +330,7 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
     return change('prepared',{closeRequest:'rejected'});
   }
   const finalWait=revalidationWait(beforeClose);
-  if(finalWait||await mergeManaged(io,beforeClose))
+  if(finalWait||await readMergeState(beforeClose))
     return change('waiting',{reason:finalWait??'merge-management',closeRequest:'rejected'});
   const response=await mutate(io,path,'closed');
   const closeRequest=response>=200&&response<300?'accepted'

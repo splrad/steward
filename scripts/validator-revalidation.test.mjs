@@ -370,6 +370,34 @@ test('PR, run and base reads honor the full rate window across journal reloads',
   }
 });
 
+test('the final dependency queue check defers without a write on GraphQL failure',async()=>{
+  const f=behindFixture(()=>({status:202}));
+  const query=f.io.graphql;
+  let calls=0;
+  f.io.graphql=async(...args)=>{
+    if(++calls===2)throw Object.assign(Error('private'),{status:429,retryAfterMs:600000});
+    return query(...args);
+  };
+  const entry=(await f.run()).pulls[0];
+  assert.equal(calls,2);
+  assert.equal(entry.failure.code,'VALIDATOR_REVALIDATION_MERGE_READ');
+  assert.equal(entry.notBefore,f.runtime.now+600000);
+  assert.equal(f.updates.length,0);
+  assert.equal(f.records.at(-1).deferred,1);
+});
+
+test('an unavailable initial event history defers before preparing a close',async()=>{
+  const f=fixture(),request=f.io.request;
+  f.io.request=async(method,url,...args)=>url.startsWith(path+'/issues/32/events?')
+    ?{status:502}:request(method,url,...args);
+  const entry=(await f.run()).pulls[0];
+  assert.equal(entry.status,'queued');
+  assert.equal(entry.failure.code,'VALIDATOR_REVALIDATION_EVENTS_READ');
+  assert.equal(entry.failure.httpStatus,502);
+  assert.deepEqual(f.changes,[]);
+  assert.equal(f.records.at(-1).deferred,1);
+});
+
 test('a long service cooldown defers even the readback until GitHub permits it',async()=>{
   const f=behindFixture(()=>({status:503,retryAfterMs:600000}));
   let calls=0;
