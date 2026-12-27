@@ -338,6 +338,58 @@ test('a blocked workflow update still permits another PR to finish in the same j
   assert.equal(f.records.at(-1).deferred,1);
 });
 
+test('PR, run and base reads honor the full rate window across journal reloads',async()=>{
+  for(const [stage,status] of [['pull',403],['run',429],['base',403],['readback',429],['queue',403]]){
+    const f=behindFixture(()=>({status:422}));
+    const request=f.io.request;
+    const throttled={status,retryAfterMs:600000};
+    let reads=0;
+    f.io.request=async(method,url,...args)=>{
+      if(url===path+'/pulls/32'){
+        reads++;
+        if(stage==='pull'||stage==='readback'&&f.updates.length)return throttled;
+      }
+      if(stage==='run'&&url.includes('/actions/runs?'))return throttled;
+      return request(method,url,...args);
+    };
+    if(stage==='base')f.io.withBranchWriter=operation=>operation({request:async()=>throttled});
+    if(stage==='queue')f.io.graphql=promotionIO('fixture-only',async()=>
+      Response.json({message:'private'},{status,headers:{'retry-after':'600'}})).graphql;
+    const entry=(await f.run()).pulls[0];
+    const detail=stage==='readback'?entry.failure.readback:entry.failure;
+    assert.equal(detail.category,'rate-limit',stage);
+    assert.equal(detail.httpStatus,status);
+    assert.equal(entry.notBefore,f.runtime.now+600000);
+    const calls=reads;
+    f.runtime.now+=599999;
+    await f.run();
+    assert.equal(reads,calls,stage);
+    f.runtime.now++;
+    await f.run();
+    assert.ok(reads>calls);
+  }
+});
+
+test('a long service cooldown defers even the readback until GitHub permits it',async()=>{
+  const f=behindFixture(()=>({status:503,retryAfterMs:600000}));
+  let calls=0;
+  const request=f.io.request;
+  f.io.request=async(method,url,...args)=>{
+    if(url===path+'/pulls/32'&&f.updates.length)calls++;
+    return request(method,url,...args);
+  };
+  const entry=(await f.run()).pulls[0];
+  assert.equal(entry.failure.category,'server');
+  f.runtime.now+=599999;
+  await f.run();
+  assert.equal(calls,0);
+  f.runtime.now++;
+  f.addRun(94,validator,'completed','success');
+  assert.equal((await f.run()).pulls[0].status,'success');
+  assert.equal(calls,1);
+  assert.equal(f.updates.length,1);
+});
+
 test('a deferred PR does not mask a journal or promotion guard failure',async()=>{
   for(const kind of ['guard','journal']){
     const f=behindFixture(()=>({status:403}));

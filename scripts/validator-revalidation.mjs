@@ -5,7 +5,7 @@ const name='STEWARD_VALIDATOR_REVALIDATION';
 export const journalRepository={id:1447987054,name:'splrad/steward-settings'};
 const variables=`/repos/${journalRepository.name}/actions/variables`;
 const key=`${variables}/${name}`;
-const check=(ok,reason,status)=>{if(!ok)throw Object.assign(Error('VALIDATOR_REVALIDATION_'+reason),{status});};
+const check=(ok,reason,status,retryAfterMs)=>{if(!ok)throw Object.assign(Error('VALIDATOR_REVALIDATION_'+reason),{status,retryAfterMs});};
 const number=value=>Number.isSafeInteger(value)&&value>0;
 const active=new Set(['queued','waiting','prepared','reopened','in_progress']);
 const actorId=301115370;
@@ -32,6 +32,7 @@ class PullFailure extends Error {
       :httpStatus>=500?'server':httpStatus?'request':'transport';
     this.detail={code:this.message,httpStatus,category};
     this.write=operation==='UPDATE_BRANCH'||operation==='DEPENDENCY_COMMIT';
+    this.cooldown=retryAfterMs!=null||category==='rate-limit';
     this.delay=retryAfterMs??(category==='rate-limit'?60000:category==='server'?1000:null);
   }
 }
@@ -43,7 +44,7 @@ async function pullOperation(operation,send) {
 
 async function get(io,path) {
   const result=await io.request('GET',path);
-  check(result.status===200&&result.value!=null,'READ_'+result.status,result.status);
+  check(result.status===200&&result.value!=null,'READ_'+result.status,result.status,result.retryAfterMs);
   return result.value;
 }
 
@@ -342,7 +343,7 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
 // write response requires the synchronize grace period before another write.
 async function reconcileEntry(state,entry,ioFor,journal,guard,record,options) {
   const {now,draining}=options;
-  if(entry.failure?.category==='rate-limit'&&entry.notBefore>now())return;
+  if(entry.failure?.cooldown&&entry.notBefore>now())return;
   const save=()=>journal.save(state);
   for(let attempt=1;attempt<=2;attempt++){
     try {
@@ -354,7 +355,7 @@ async function reconcileEntry(state,entry,ioFor,journal,guard,record,options) {
       const delay=retry?error.delay:Math.max(synchronizeGrace,error.delay??0);
       // Don't lose an in-progress run, reopen marker or existing cooldown on a read failure.
       if(error.write)Object.assign(entry,{status:'waiting',reason:'branch-write'});
-      entry.failure=error.detail;
+      entry.failure={...error.detail,cooldown:error.cooldown};
       entry.notBefore=Math.max(entry.notBefore??0,now()+delay);
       await save();
       await record({kind:'validator-revalidation-pull-error',...error.detail,attempt,retry});
@@ -364,11 +365,17 @@ async function reconcileEntry(state,entry,ioFor,journal,guard,record,options) {
       }
       // For stale heads or uncertain writes, observe a changed tip or matching
       // run now. notBefore prevents another mutation during this readback.
-      if(error.write&&category!=='rate-limit'&&category!=='permission'){
+      if(error.write&&!error.cooldown&&category!=='permission'){
         try {
           await ioFor(entry.repoId,io=>reconcilePull(io,state,entry,save,guard,record,{...options,readOnly:true}));
         }catch(readError){
           if(!(readError instanceof PullFailure))throw readError;
+          entry.failure.readback=readError.detail;
+          if(readError.cooldown){
+            entry.failure.cooldown=true;
+            entry.notBefore=Math.max(entry.notBefore,now()+readError.delay);
+          }
+          await save();
           await record({kind:'validator-revalidation-pull-error',...readError.detail,attempt,retry:false});
         }
       }

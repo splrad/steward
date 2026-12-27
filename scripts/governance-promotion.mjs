@@ -87,7 +87,13 @@ function retryHint(headers={}) {
 export function promotionIO(token,transport=fetch) {
   const client=new Octokit({auth:token,log:quiet,request:{fetch:transport,headers:{'x-github-api-version':apiVersion.version}}});
   client.hook.before('request',options=>{options.headers['x-github-api-version']=apiVersion.version;});
-  return {graphql: (query,variables={})=>client.graphql(query,{...variables,request:{signal:AbortSignal.timeout(requestTimeoutMs)}}),async request(method,path,body){
+  return {async graphql(query,variables={}){
+    try {return await client.graphql(query,{...variables,request:{signal:AbortSignal.timeout(requestTimeoutMs)}});}
+    catch(error){
+      if(error instanceof Error)Object.assign(error,retryHint(error.response?.headers??error.headers));
+      throw error;
+    }
+  },async request(method,path,body){
     try {const r=await client.request(`${method} ${path}`,{...body,request:{signal:AbortSignal.timeout(requestTimeoutMs)}});return {status:r.status,value:r.data};}
     catch(e){if(e.status)return {status:e.status,value:e.response?.data,...retryHint(e.response?.headers)};throw Error('PROMOTION_TRANSPORT');}
   }};
