@@ -41,6 +41,6 @@
       }
     }
   ],
-  "osvImage": "ghcr.io/google/osv-scanner-action:v2.8.0@sha256:6a7368805ca08b2fdc43e697d88c3adee761993d016fd060ac363b75359099b8",
+  "osvImage": "ghcr.io/google/osv-scanner-action:v2.8.1@sha256:53eb1c3f6c50fdf1461240d95a206730e1cb0c86da66429a0c6a6aac22ee24b6",
   "lifecycleSamples": []
 }
