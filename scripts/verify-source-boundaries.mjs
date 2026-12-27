@@ -1,5 +1,5 @@
-import { API } from 'typescript/unstable/sync';
-import * as ts from 'typescript/unstable/ast';
+import { API } from 'typescript/sync';
+import * as ts from 'typescript/ast';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve, relative } from 'node:path';
 
@@ -8,8 +8,8 @@ const root = process.cwd(), api = new API({ cwd: root });
 const local = path => relative(root, path).replaceAll('\\', '/');
 const diagnostics = [], modules = [];
 try {
-  const snapshot = api.updateSnapshot({ openProjects: [resolve('tsconfig.json')] });
-  const project = snapshot.getProject(resolve('tsconfig.json'));
+  const snapshot = api.createSnapshot({ openProjects: [resolve('tsconfig.json')] });
+  const project = snapshot.getConfiguredProject(resolve('tsconfig.json'));
   if (!project) throw new Error('SOURCE_BOUNDARY: TypeScript project unavailable');
   const { program, checker } = project;
   for (const filename of program.getSourceFileNames()) {
