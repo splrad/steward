@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "jose": "6.3.1",
-    "minimatch": "11.0.12",
+    "minimatch": "11.0.16",
     "@splrad/steward-core": "file:../../packages/core"
   },
   "devDependencies": {
