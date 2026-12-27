@@ -15,11 +15,15 @@ const synchronizeGrace=2*60*1000;
 
 // Only an individual PR operation can be deferred. Journal, identity, rule,
 // credential cleanup and promotion guard failures must still stop promotion.
+function failureStatus(error) {
+  const status=error?.detail?.httpStatus??error?.status;
+  return Number.isInteger(status)&&status>=400&&status<=599?status:null;
+}
+
 class PullFailure extends Error {
   constructor(operation,response) {
     super('VALIDATOR_REVALIDATION_'+operation);
-    const status=response?.status;
-    const httpStatus=Number.isInteger(status)&&status>=400&&status<=599?status:null;
+    const httpStatus=failureStatus(response);
     const retryAfterMs=Number.isSafeInteger(response?.retryAfterMs)&&response.retryAfterMs>=0
       ?response.retryAfterMs:undefined;
     const category=httpStatus===429||httpStatus===403&&retryAfterMs!=null?'rate-limit'
@@ -386,7 +390,7 @@ export async function reconcileValidators(state,app,ioFor,journal,guard,record,{
     catch(error) {
       errors++;
       const code=/^(?:PROMOTION|CONTROLLER_SOURCE|VALIDATOR(?:_REVALIDATION)?)_[A-Z0-9_]+$/.test(error?.message??'')?error.message:'VALIDATOR_REVALIDATION_UNAVAILABLE';
-      await record({kind:'validator-revalidation-pull-error',code,httpStatus:Number.isInteger(error?.status)?error.status:null,category:'blocking'});
+      await record({kind:'validator-revalidation-pull-error',code,httpStatus:failureStatus(error),category:'blocking'});
     }
   }
   const deferred=state.pulls.filter(entry=>active.has(entry.status)&&entry.failure).length;

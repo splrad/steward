@@ -423,6 +423,22 @@ test('recovers an App close exactly once after loss of the close or reopen readb
   assert.deepEqual(f.changes,['closed','open']);
 });
 
+test('a blocked recovery keeps the HTTP status and the original close marker',async()=>{
+  const f=fixture();
+  f.runtime.crashAfterClose=true;
+  await assert.rejects(f.run(),/PULLS_PENDING/);
+  const prior=await f.journal.load();
+  assert.equal(prior.pulls[0].status,'prepared');
+  const request=f.io.request;
+  f.io.request=async(method,url,...args)=>url===path+'/pulls/32'
+    ?{status:403,value:{message:'private refusal'}}:request(method,url,...args);
+  await assert.rejects(f.run({draining:true}),/PULLS_PENDING/);
+  const error=f.records.filter(x=>x.kind==='validator-revalidation-pull-error').at(-1);
+  assert.deepEqual(error,{kind:'validator-revalidation-pull-error',code:'VALIDATOR_REVALIDATION_PULL_READ',httpStatus:403,category:'blocking'});
+  assert.deepEqual(await f.journal.load(),prior);
+  assert.deepEqual(f.changes,['closed']);
+});
+
 test('a later human close never authorizes an App reopen',async()=>{
   const f=fixture();f.runtime.crashAfterClose=true;
   await assert.rejects(f.run(),/PULLS_PENDING/);
