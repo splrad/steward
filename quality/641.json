@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "repositoryId": 1296724484,
   "pullRequestNumber": 641,
-  "currentHead": "bd522361d708c1fd7add394f95a5431e8a73642d",
+  "currentHead": "bf01a89ad18341401878892f7fc0b562b4fc2fe3",
   "configVersion": "quality-native-comments-v1",
   "heads": {
     "bd522361d708c1fd7add394f95a5431e8a73642d": {
@@ -12,6 +12,14 @@
       "checkId": 161122556996,
       "externalId": "splrad-quality:1296724484:641:bd522361d708c1fd7add394f95a5431e8a73642d",
       "observedAt": "2026-12-27T12:16:30.384Z"
+    },
+    "bf01a89ad18341401878892f7fc0b562b4fc2fe3": {
+      "sourceSetDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "sources": [],
+      "keys": [],
+      "checkId": null,
+      "externalId": "splrad-quality:1296724484:641:bf01a89ad18341401878892f7fc0b562b4fc2fe3",
+      "observedAt": "2026-12-27T12:22:34.620Z"
     }
   },
   "entries": {},
