@@ -1,10 +1,11 @@
+import {setTimeout as waitForRetry} from 'node:timers/promises';
 import {effectiveValidator,matchesValidationPull,validatorCommit,validatorRunSource} from './required-workflow-binding.mjs';
 
 const name='STEWARD_VALIDATOR_REVALIDATION';
 export const journalRepository={id:1447987054,name:'splrad/steward-settings'};
 const variables=`/repos/${journalRepository.name}/actions/variables`;
 const key=`${variables}/${name}`;
-const check=(ok,reason,status)=>{if(!ok)throw Object.assign(Error('VALIDATOR_REVALIDATION_'+reason),{status});};
+const check=(ok,reason,status,retryAfterMs)=>{if(!ok)throw Object.assign(Error('VALIDATOR_REVALIDATION_'+reason),{status,retryAfterMs});};
 const number=value=>Number.isSafeInteger(value)&&value>0;
 const active=new Set(['queued','waiting','prepared','reopened','in_progress']);
 const actorId=301115370;
@@ -12,9 +13,38 @@ const actorId=301115370;
 const dependencyBotIds=new Set([49699333,29139614]);
 const synchronizeGrace=2*60*1000;
 
+// Only an individual PR operation can be deferred. Journal, identity, rule,
+// credential cleanup and promotion guard failures must still stop promotion.
+function failureStatus(error) {
+  const status=error?.detail?.httpStatus??error?.status;
+  return Number.isInteger(status)&&status>=400&&status<=599?status:null;
+}
+
+class PullFailure extends Error {
+  constructor(operation,response) {
+    super('VALIDATOR_REVALIDATION_'+operation);
+    const httpStatus=failureStatus(response);
+    const retryAfterMs=Number.isSafeInteger(response?.retryAfterMs)&&response.retryAfterMs>=0
+      ?response.retryAfterMs:undefined;
+    const category=httpStatus===429||httpStatus===403&&retryAfterMs!=null?'rate-limit'
+      :httpStatus===401||httpStatus===403?'permission'
+      :httpStatus===422?'validation':httpStatus===409?'conflict'
+      :httpStatus>=500?'server':httpStatus?'request':'transport';
+    this.detail={code:this.message,httpStatus,category};
+    this.write=operation==='UPDATE_BRANCH'||operation==='DEPENDENCY_COMMIT';
+    this.cooldown=retryAfterMs!=null||category==='rate-limit';
+    this.delay=retryAfterMs??(category==='rate-limit'?60000:category==='server'?1000:null);
+  }
+}
+
+async function pullOperation(operation,send) {
+  try {return await send();}
+  catch(error){throw new PullFailure(operation,error);}
+}
+
 async function get(io,path) {
   const result=await io.request('GET',path);
-  check(result.status===200&&result.value!=null,'READ_'+result.status,result.status);
+  check(result.status===200&&result.value!=null,'READ_'+result.status,result.status,result.retryAfterMs);
   return result.value;
 }
 
@@ -179,11 +209,16 @@ async function mergeManaged(io,pr) {
   return pull.isInMergeQueue||pull.autoMergeRequest!=null;
 }
 
-export async function reconcilePull(io,state,entry,save,guard,record,{draining=false,now=Date.now}={}) {
+export async function reconcilePull(io,state,entry,save,guard,record,{draining=false,now=Date.now,readOnly=false}={}) {
   const root=prefix(entry.repo),path=`${root}/pulls/${entry.number}`,events=`${root}/issues/${entry.number}/events`;
-  const observed=async()=>get(io,path);
+  const observed=()=>pullOperation('PULL_READ',()=>get(io,path));
+  const readRun=pr=>pullOperation('RUN_READ',()=>matchingRun(io,pr,state.validator));
+  const readMergeState=pr=>pullOperation('MERGE_READ',()=>mergeManaged(io,pr));
+  const readTransition=()=>pullOperation('EVENTS_READ',()=>lastTransition(io,events));
   const change=async(status,more={})=>{
     delete entry.reason;
+    delete entry.failure;
+    if(status!=='waiting')delete entry.notBefore;
     Object.assign(entry,more,{status});
     await save();
     await record({kind:'validator-pull',validator:state.validator,status});
@@ -207,15 +242,15 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
   // A PREPARED write is a durable intent, including the last native state transition.
   // Only this App's later close authorizes a reopen. No fresh work starts while draining.
   if(entry.status==='prepared') {
-    const pr=await observed(),last=await lastTransition(io,events);
+    const pr=await observed(),last=await readTransition();
     if(pr.merged||last?.event==='merged')return supersede(pr);
     if(pr.state==='closed') {
       if(last?.id>entry.marker&&last.event==='closed'&&last.actor?.id===actorId){
         await guard();
-        const fresh=await observed(),transition=await lastTransition(io,events);
+        const fresh=await observed(),transition=await readTransition();
         if(fresh.state!=='closed'||fresh.merged||transition?.id!==last.id)return;
         const response=await mutate(io,path,'open');
-        const reopened=await observed(),after=await lastTransition(io,events);
+        const reopened=await observed(),after=await readTransition();
         if(reopened.state!=='open'||after?.event!=='reopened'||after.actor?.id!==actorId||after.id<=last.id)
           return record({kind:'validator-reopen-pending',response});
         entry.reopenEvent=after.id;
@@ -239,54 +274,55 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
   if(pr.state!=='open'||!exactPull(pr,entry))return supersede(pr);
   const binding=effectiveValidator(await scope(io,entry.repo,entry.base));
   check(binding===state.validator,'PULL_PIN_MOVED');
-  const run=await matchingRun(io,pr,state.validator);
+  const run=await readRun(pr);
   if(run)return observeRun(run);
+  if(readOnly)return;
   if(entry.status==='in_progress')return record({kind:'validator-run-readback-pending'});
   const wait=revalidationWait(pr);
   if(wait && !(wait==='base-behind' && dependencyBranch(pr)))return change('waiting',{reason:wait});
   if(entry.status==='reopened'||entry.reopenEvent)return record({kind:'validator-native-run-pending'});
   if(entry.notBefore>now())return record({kind:'validator-synchronize-run-pending'});
-  if(await mergeManaged(io,pr))return change('waiting',{reason:'merge-management'});
+  if(await readMergeState(pr))return change('waiting',{reason:'merge-management'});
   if(dependencyBranch(pr)){
     // Keep a bot PR open. Re-read its binding and any synchronize evidence before writing.
     await guard();
     const fresh=await observed();
     if(fresh.state!=='open'||!exactPull(fresh,entry)||!dependencyBranch(fresh))return supersede(fresh);
     check(effectiveValidator(await scope(io,entry.repo,entry.base))===state.validator,'PULL_PIN_MOVED');
-    const native=await matchingRun(io,fresh,state.validator);
+    const native=await readRun(fresh);
     if(native)return observeRun(native);
     const reason=revalidationWait(fresh);
     if(reason && reason!=='base-behind')return change('waiting',{reason});
-    if(await mergeManaged(io,fresh))return change('waiting',{reason:'merge-management'});
+    if(await readMergeState(fresh))return change('waiting',{reason:'merge-management'});
     const headline='ci: refresh required validation '+state.validator;
     await io.withBranchWriter(async writer=>{
-      if(!await includesLiveBase(writer,root,entry.base,entry.head)){
-        const update=await writer.request('PUT',path+'/update-branch',{expected_head_sha:entry.head});
-        check(update.status===202,'UPDATE_BRANCH',update.status);
+      if(!await pullOperation('BASE_READ',()=>includesLiveBase(writer,root,entry.base,entry.head))){
+        const update=await pullOperation('UPDATE_BRANCH',()=>writer.request('PUT',path+'/update-branch',{expected_head_sha:entry.head}));
+        if(update.status!==202)throw new PullFailure('UPDATE_BRANCH',update);
         return;
       }
       // Read the tip itself so a lost mutation response or journal save cannot create a loop.
-      const tip=await get(writer,root+'/commits/'+entry.head);
+      const tip=await pullOperation('TIP_READ',()=>get(writer,root+'/commits/'+entry.head));
       check(tip.sha===entry.head,'DEPENDENCY_HEAD');
       if(tip.commit.message===headline && tip.author?.id===actorId)return;
       const input={branch:{repositoryNameWithOwner:entry.repo,branchName:entry.headRef},
         expectedHeadOid:entry.head,message:{headline},fileChanges:{}};
-      const result=await writer.graphql('mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}',{input});
-      check(validatorCommit(result?.createCommitOnBranch?.commit?.oid),'DEPENDENCY_COMMIT');
+      const result=await pullOperation('DEPENDENCY_COMMIT',()=>writer.graphql('mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}',{input}));
+      if(!validatorCommit(result?.createCommitOnBranch?.commit?.oid))throw new PullFailure('DEPENDENCY_COMMIT');
     });
     return change('waiting',{reason:'synchronize',notBefore:now()+synchronizeGrace});
   }
   if(entry.status!=='prepared'){
-    const last=await lastTransition(io,events);
+    const last=await readTransition();
     await change('prepared',{marker:last?.id??0});
   }
   await guard();
-  const fresh=await observed(),last=await lastTransition(io,events);
+  const fresh=await observed(),last=await readTransition();
   if(fresh.state!=='open'||!exactPull(fresh,entry)||(last?.id??0)!==entry.marker)return;
   const freshWait=revalidationWait(fresh);
   if(freshWait)return change('waiting',{reason:freshWait});
-  if(await mergeManaged(io,fresh))return change('waiting',{reason:'merge-management'});
-  const native=await matchingRun(io,fresh,state.validator);
+  if(await readMergeState(fresh))return change('waiting',{reason:'merge-management'});
+  const native=await readRun(fresh);
   if(native)return observeRun(native);
   await change('prepared',{closeRequest:'pending'});
   const beforeClose=await observed();
@@ -294,7 +330,7 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
     return change('prepared',{closeRequest:'rejected'});
   }
   const finalWait=revalidationWait(beforeClose);
-  if(finalWait||await mergeManaged(io,beforeClose))
+  if(finalWait||await readMergeState(beforeClose))
     return change('waiting',{reason:finalWait??'merge-management',closeRequest:'rejected'});
   const response=await mutate(io,path,'closed');
   const closeRequest=response>=200&&response<300?'accepted'
@@ -303,6 +339,52 @@ export async function reconcilePull(io,state,entry,save,guard,record,{draining=f
   await record({kind:'validator-close-request',response});
   // Re-enter once when the close is visible. A delayed close stays prepared for recovery.
   if((await observed()).state==='closed')await reconcilePull(io,state,entry,save,guard,record,{draining,now});
+}
+
+// Re-enter the full guard and readback path, never retry a naked PUT. Only
+// retry a short, explicit throttle or transient HTTP response once. A lost
+// write response requires the synchronize grace period before another write.
+async function reconcileEntry(state,entry,ioFor,journal,guard,record,options) {
+  const {now,draining}=options;
+  if(entry.failure?.cooldown&&entry.notBefore>now())return;
+  const save=()=>journal.save(state);
+  for(let attempt=1;attempt<=2;attempt++){
+    try {
+      return await ioFor(entry.repoId,io=>reconcilePull(io,state,entry,save,guard,record,options));
+    }catch(error){
+      if(!(error instanceof PullFailure)||draining||entry.status==='prepared')throw error;
+      const {category}=error.detail;
+      const retry=error.write&&attempt===1&&['rate-limit','server'].includes(category)&&error.delay<=5000;
+      const delay=retry?error.delay:Math.max(synchronizeGrace,error.delay??0);
+      // Don't lose an in-progress run, reopen marker or existing cooldown on a read failure.
+      if(error.write)Object.assign(entry,{status:'waiting',reason:'branch-write'});
+      entry.failure={...error.detail,cooldown:error.cooldown};
+      entry.notBefore=Math.max(entry.notBefore??0,now()+delay);
+      await save();
+      await record({kind:'validator-revalidation-pull-error',...error.detail,attempt,retry});
+      if(retry){
+        if(delay>0)await waitForRetry(delay);
+        continue;
+      }
+      // For stale heads or uncertain writes, observe a changed tip or matching
+      // run now. notBefore prevents another mutation during this readback.
+      if(error.write&&!error.cooldown&&category!=='permission'){
+        try {
+          await ioFor(entry.repoId,io=>reconcilePull(io,state,entry,save,guard,record,{...options,readOnly:true}));
+        }catch(readError){
+          if(!(readError instanceof PullFailure))throw readError;
+          entry.failure.readback=readError.detail;
+          if(readError.cooldown){
+            entry.failure.cooldown=true;
+            entry.notBefore=Math.max(entry.notBefore,now()+readError.delay);
+          }
+          await save();
+          await record({kind:'validator-revalidation-pull-error',...readError.detail,attempt,retry:false});
+        }
+      }
+      return;
+    }
+  }
 }
 
 export async function reconcileValidators(state,app,ioFor,journal,guard,record,{draining=false,now=Date.now}={}) {
@@ -314,16 +396,17 @@ export async function reconcileValidators(state,app,ioFor,journal,guard,record,{
   let errors=0;
   for(const entry of state.pulls) {
     if(!active.has(entry.status)||draining&&entry.status!=='prepared')continue;
-    try {await ioFor(entry.repoId,io=>reconcilePull(io,state,entry,()=>journal.save(state),guard,record,{draining,now}));}
+    try {await reconcileEntry(state,entry,ioFor,journal,guard,record,{draining,now});}
     catch(error) {
       errors++;
       const code=/^(?:PROMOTION|CONTROLLER_SOURCE|VALIDATOR(?:_REVALIDATION)?)_[A-Z0-9_]+$/.test(error?.message??'')?error.message:'VALIDATOR_REVALIDATION_UNAVAILABLE';
-      await record({kind:'validator-revalidation-pull-error',code});
+      await record({kind:'validator-revalidation-pull-error',code,httpStatus:failureStatus(error),category:'blocking'});
     }
   }
+  const deferred=state.pulls.filter(entry=>active.has(entry.status)&&entry.failure).length;
   const counts=Object.fromEntries([...new Set(state.pulls.map(entry=>entry.status))]
     .map(status=>[status,state.pulls.filter(entry=>entry.status===status).length]));
-  await record({kind:'validator-revalidation',validator:state.validator,draining,counts});
+  await record({kind:'validator-revalidation',validator:state.validator,draining,counts,deferred});
   check(!errors,'PULLS_PENDING');
 }
 

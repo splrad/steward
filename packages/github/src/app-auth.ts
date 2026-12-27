@@ -24,7 +24,7 @@ export async function nativeReleaseApp(privateKey: string, transport: typeof fet
       :kind==='registration-read'?{metadata:'read',contents:'read',actions:'read'}
       :kind==='registry-read'?{metadata:'read',contents:'read'}
       :kind==='registry-projection'?{metadata:'read',contents:'write'}
-      :kind==='registration-write'||kind==='dependency-branch'?{metadata:'read',contents:'write',pull_requests:'write'}
+      :kind==='registration-write'?{metadata:'read',contents:'write',pull_requests:'write'}
       :kind==='release-label'?{metadata:'read',contents:'read',pull_requests:'write'}
       :kind==='configuration-read'?{metadata:'read',contents:'read',pull_requests:'read',actions:'read'}
       :kind==='validator-revalidation'?{metadata:'read',pull_requests:'write',actions:'read'}
@@ -33,7 +33,7 @@ export async function nativeReleaseApp(privateKey: string, transport: typeof fet
       :kind==='maintenance'?{metadata:'read',contents:'write',actions:'write'}
       :kind==='pages'?{metadata:'read',contents:'write',actions:'write',administration:'read',actions_variables:'read',deployments:'read',attestations:'read',organization_administration:'write'}
       :kind==='quality'?{metadata:'read',contents:'write',checks:'write',pull_requests:'read',actions:'read',organization_administration:'write'}
-      :kind==='template'?{metadata:'read',contents:'write',pull_requests:'write',workflows:'write'}
+      :kind==='template'||kind==='dependency-branch'?{metadata:'read',contents:'write',pull_requests:'write',workflows:'write'}
       :kind==='template-read'?{metadata:'read',contents:'read',pull_requests:'read',actions_variables:'read',actions:'read',organization_administration:'write'}
       :kind==='candidate-read'?{metadata:'read',contents:'read',pull_requests:'read',issues:'read'}
       :kind==='candidate'?{metadata:'read',contents:'write',pull_requests:'write',issues:'write',administration:'read',actions:'read',organization_administration:'write'}
