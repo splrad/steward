@@ -2,7 +2,7 @@
 name = "steward-template"
 version = "0.0.0"
 requires-python = ">=3.12"
-dependencies = ["copier==9.19.1"]
+dependencies = ["copier==9.19.2"]
 
 [dependency-groups]
 release-inspection = ["packaging==26.4", "pefile==2024.8.26"]
