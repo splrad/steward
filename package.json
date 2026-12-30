@@ -44,7 +44,7 @@
     "@types/mustache": "4.2.6",
     "@types/node": "26.6.12",
     "@vercel/ncc": "0.45.1",
-    "diff": "^9.0.0",
+    "diff": "^10.0.1",
     "es-module-lexer": "3.0.6",
     "release-please": "17.13.1",
     "typescript": "7.1.2",
