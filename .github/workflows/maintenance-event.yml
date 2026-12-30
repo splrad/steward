@@ -146,7 +146,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Issue steward-model-jobs retry token
         id: pending
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         with:
           client-id: Iv23liuSr0qd4WLJdZhH
           private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
@@ -155,7 +155,7 @@ jobs:
           permission-checks: write
       - name: Issue steward retry token
         id: dispatch
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         with:
           client-id: Iv23liuSr0qd4WLJdZhH
           private-key: ${{ secrets.STEWARD_APP_PRIVATE_KEY }}
