@@ -318,7 +318,8 @@ export async function main(env=process.env,resolveController=validationControlle
           hasNpmInput=true;
         }else{
           // A repository can adopt the shared governance files before introducing the npm application.
-          assertGovernanceOnlyScope(entries.map(entry=>entry.path));
+          // The updater was checked separately above. Application files still require both npm inputs.
+          assertGovernanceOnlyScope(entries.map(entry=>entry.path).filter(path=>path!==modelDependabotPath));
           snapshot.npmLockSha256=null;
         }
       }

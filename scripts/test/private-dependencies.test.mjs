@@ -831,7 +831,14 @@ test('model dependency job compares Git snapshots from template adoption through
   await rm(join(workspace,'package-lock.json'));
   await assert.rejects(compare(next,commit('remove lock')),/MODEL_NPM_PAIR/);
   await rm(join(workspace,'package.json'));
+  await writeFile(updater,contract);
+  const early=commit('adopt updater before the application');
+  const setup=await compare(template,early);
+  assert.equal(setup.snapshots.head.dependabot,true);
+  assert.equal(setup.snapshots.head.npmLockSha256,null);
   await writeFile(join(workspace,'model.mjs'),'export {};\n');
+  await assert.rejects(compare(early,commit('application with updater but without manifests')),/GOVERNANCE_INPUT_UNCOVERED/);
+  await rm(updater);
   await assert.rejects(compare(template,commit('application without manifests')),/GOVERNANCE_INPUT_UNCOVERED/);
 });
 
