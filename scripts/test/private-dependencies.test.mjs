@@ -692,7 +692,9 @@ test('select the model worker scanner only for the installed private repository'
   }
   assert.equal(dependencyMode({repository:{...repository,id:1}},policy),'native');
   assertModelJobsScope(['README.md','package.json','package-lock.json','.github/workflows/model.yml','session.test.mjs']);
-  for(const path of ['requirements.txt','nested/package.json','other/package-lock.json','.github/workflows/unknown.yml']){
+  assertModelJobsScope(['.github/dependabot.yml']);
+  assert.throws(()=>assertGovernanceOnlyScope(['.github/dependabot.yml']),/UNCOVERED/);
+  for(const path of ['renovate.json','.github/renovate.json','.github/dependabot.yaml','requirements.txt','nested/package.json','other/package-lock.json','.github/workflows/unknown.yml']){
     assert.throws(()=>assertModelJobsScope([path]),/UNCOVERED/);
   }
 });
@@ -717,6 +719,21 @@ test('model scanner requires matching declarations and installed lock entries',(
     const manifest={...pkg,dependencies:{sample:spec}};
     assert.throws(()=>checkModelManifest(manifest,{packages:{'':manifest,'node_modules/sample':{name:entryName,version:'1.0.0'}}}),/MODEL_NPM_DECLARATION/);
   }
+});
+
+test('model updates cover the root package and Actions while leaving CLI resolution and Copier to their owners',()=>{
+  const config=YAML.parse(readFileSync(new URL('../../config/private-model-jobs/dependabot.yml',import.meta.url),'utf8'));
+  assert.equal(config.version,2);
+  assert.deepEqual(config.updates.map(u=>[u['package-ecosystem'],u.directory]),[['npm','/'],['github-actions','/']]);
+  const [npm,actions]=config.updates;
+  for(const update of config.updates){
+    assert.equal(update.schedule.interval,'weekly');
+    assert.equal(update.schedule.timezone,'Asia/Shanghai');
+    assert.ok(update['open-pull-requests-limit']>0);
+  }
+  assert.deepEqual(npm.ignore,[{'dependency-name':'@openai/codex',
+    'update-types':['major','minor','patch'].map(kind=>'version-update:semver-'+kind)}]);
+  assert.deepEqual(actions['exclude-paths'],['.github/workflows/pr-title.yml','.github/workflows/pr-labeler.yml']);
 });
 
 test('model dependency job compares Git snapshots from template adoption through npm updates',async t=>{
@@ -795,6 +812,22 @@ test('model dependency job compares Git snapshots from template adoption through
   assert.equal(update.complete,true);
   assert.notEqual(update.snapshots.base.npmLockSha256,update.snapshots.head.npmLockSha256);
   assert.deepEqual(tools.splice(0),['/root/osv-scanner','/root/osv-scanner','/root/osv-reporter']);
+  const updater=join(workspace,'.github/dependabot.yml');
+  const contract=readFileSync(new URL('../../config/private-model-jobs/dependabot.yml',import.meta.url),'utf8');
+  await writeFile(updater,contract);
+  const adopted=commit('enable managed version updates');
+  const checked=await compare(next,adopted);
+  assert.equal(checked.snapshots.base.dependabot,false);
+  assert.equal(checked.snapshots.head.dependabot,true);
+  assert.deepEqual(tools.splice(0),['/root/osv-scanner','/root/osv-scanner','/root/osv-reporter']);
+  assert.equal((await compare(adopted,await application('2.0.1'))).complete,true);
+  for(const invalid of ['',contract.replace('@openai/codex','demo'),contract.replace('pr-title.yml','test.yml'),
+    contract.replace('directory: /','directory: /other'),contract+'    target-branch: elsewhere\n']){
+    await writeFile(updater,invalid);
+    await assert.rejects(compare(adopted,commit('invalid updater')),/MODEL_DEPENDABOT_CONFIG/);
+  }
+  await rm(updater);
+  await assert.rejects(compare(adopted,commit('remove updater')),/MODEL_DEPENDABOT_REMOVED/);
   await rm(join(workspace,'package-lock.json'));
   await assert.rejects(compare(next,commit('remove lock')),/MODEL_NPM_PAIR/);
   await rm(join(workspace,'package.json'));

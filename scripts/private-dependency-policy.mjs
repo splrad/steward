@@ -177,8 +177,9 @@ export function copierTitleBytes(source,sha){
 }
 
 // The model worker ships a single npm application. Unrecognized dependency inputs need an explicit scanner.
+export const modelDependabotPath='.github/dependabot.yml';
 export function assertModelJobsScope(paths){
-  const worker=new Set(['.gitignore','.github/product-ci.json','.github/workflows/model.yml','.github/workflows/test.yml',
+  const worker=new Set([modelDependabotPath,'.gitignore','.github/product-ci.json','.github/workflows/model.yml','.github/workflows/test.yml',
     'bootstrap.py','package.json','package-lock.json','model.mjs','session.mjs','model.test.mjs','session.test.mjs']);
   assertGovernanceOnlyScope(paths.filter(path=>!worker.has(path)));
 }

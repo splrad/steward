@@ -21,11 +21,14 @@ const organizationTimezone='Asia/Shanghai';
 function checkTimezone(timezone,path){
   if(timezone!==organizationTimezone)throw Error(`Expected ${organizationTimezone} in ${path}`);
 }
-for(const directory of ['.github','config/private-lifecycle']){
+const sharedUpdaters=['.github','config/private-lifecycle'];
+for(const directory of [...sharedUpdaters,'config/private-model-jobs']){
   const dependabotPath=directory+'/dependabot.yml';
   for(const update of YAML.parse(await readFile(dependabotPath,'utf8')).updates){
     checkTimezone(update.schedule.timezone,dependabotPath);
   }
+}
+for(const directory of sharedUpdaters){
   const renovatePath=directory+'/renovate.json';
   checkTimezone(JSON.parse(await readFile(renovatePath,'utf8')).timezone,renovatePath);
 }

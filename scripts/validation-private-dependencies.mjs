@@ -10,7 +10,7 @@ import {createHash} from 'node:crypto';
 import YAML from 'yaml';
 import semver from 'semver';
 import {validationController,validationFileInputs,git} from './validation-input.mjs';
-import {assert,loadPolicy,checkInventory,highFindings,requireOnline,actionFindings,newActions,newPackageFindings,newTools,assertInputScope,assertGovernanceOnlyScope,assertModelJobsScope,assertCopierInputs,copierTitleBytes,configurationCallers,licenseFacts} from './private-dependency-policy.mjs';
+import {assert,loadPolicy,checkInventory,highFindings,requireOnline,actionFindings,newActions,newPackageFindings,newTools,assertInputScope,assertGovernanceOnlyScope,assertModelJobsScope,modelDependabotPath,assertCopierInputs,copierTitleBytes,configurationCallers,licenseFacts} from './private-dependency-policy.mjs';
 import {assertLifecycleScope,assertLifecycleSnapshot,lifecycleMiseVersions,assertLifecycleMissingActionLock} from './private-lifecycle-policy.mjs';
 import {assertActionInputs,reusableActions,verifyReusableLock} from './private-reusable-actions.mjs';
 import {miseFindings} from './private-tool-security.mjs';
@@ -296,6 +296,17 @@ export async function main(env=process.env,resolveController=validationControlle
       if(side==='base')baseWorkflow=workflow;
       let hasNpmInput=false;
       if(modelWorker){
+        const updater=blob(workspace,entries,modelDependabotPath,true);
+        snapshot.dependabot=updater!==null;
+        if(side==='head'){
+          // Allow adoption from a repository without configuration. Only the head
+          // controls future updates, so an older base can still be upgraded.
+          assert(!report.snapshots.base.dependabot||snapshot.dependabot,'MODEL_DEPENDABOT_REMOVED');
+          if(updater!==null){
+            const contract=await readFile(new URL('../config/private-model-jobs/dependabot.yml',import.meta.url));
+            assert(updater.equals(contract),'MODEL_DEPENDABOT_CONFIG');
+          }
+        }
         const manifest=blob(workspace,entries,'package.json',true);
         const lock=blob(workspace,entries,'package-lock.json',true);
         if(manifest || lock){
