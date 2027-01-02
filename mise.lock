@@ -88,19 +88,21 @@ url = "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellche
 url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/825569174"
 
 [[tools."aqua:lycheeverse/lychee"]]
-version = "0.24.2"
+version = "0.25.0"
 backend = "aqua:lycheeverse/lychee"
 specifiers = ["latest"]
 
 [tools."aqua:lycheeverse/lychee"."platforms.linux-x64"]
-checksum = "sha256:1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a"
-url = "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/lycheeverse/lychee/releases/assets/409959156"
+checksum = "sha256:740b9737c542a8fb3f78e1c56542b72963b510c7183c2af15730d6f050d6481f"
+checksum_source = "mise-versions"
+url = "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.25.0/lychee-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/lycheeverse/lychee/releases/assets/955240353"
 
 [tools."aqua:lycheeverse/lychee"."platforms.windows-x64"]
-checksum = "sha256:32975d1493ee1a975d6bb41e4fb56fe419cb442ded628bb772ba2e614acfacad"
-url = "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/lycheeverse/lychee/releases/assets/409959491"
+checksum = "sha256:2fb4987acfcd1c29a94bc094ef778614fc794707a839ceb519a842388e548b6e"
+checksum_source = "mise-versions"
+url = "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.25.0/lychee-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/lycheeverse/lychee/releases/assets/955233210"
 
 [[tools."aqua:oras-project/oras"]]
 version = "1.5.0"
@@ -137,20 +139,20 @@ url_api = "https://api.github.com/repos/zizmorcore/zizmor/releases/assets/966938
 provenance = "github-attestations"
 
 [[tools."github:jdx/arbitre"]]
-version = "3.2.0"
+version = "3.3.0"
 backend = "github:jdx/arbitre"
 specifiers = ["latest"]
 
 [tools."github:jdx/arbitre"."platforms.linux-x64"]
-checksum = "sha256:6773f6aa86ec80d1a613f2b5e27e93ba54100581e36499bdffa4df9325d055f3"
-url = "https://github.com/jdx/arbitre/releases/download/v3.2.0/arbitre_3.2.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/jdx/arbitre/releases/assets/947351335"
+checksum = "sha256:56bae65c472f5ab3ce72501dbd3d8fa335a78d7f2148f01c1de57de71f437c76"
+url = "https://github.com/jdx/arbitre/releases/download/v3.3.0/arbitre_3.3.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/jdx/arbitre/releases/assets/978712305"
 provenance = "github-attestations"
 
 [tools."github:jdx/arbitre"."platforms.windows-x64"]
-checksum = "sha256:1af8bad7262085d246185c14e350d49a0e4763281e0a087b59935dbac91a8653"
-url = "https://github.com/jdx/arbitre/releases/download/v3.2.0/arbitre_3.2.0_windows_amd64.zip"
-url_api = "https://api.github.com/repos/jdx/arbitre/releases/assets/947351520"
+checksum = "sha256:3bb5df90727ef4a3c6744b39b74f3be4a624a9631a76052b27493fe6401eeb21"
+url = "https://github.com/jdx/arbitre/releases/download/v3.3.0/arbitre_3.3.0_windows_amd64.zip"
+url_api = "https://api.github.com/repos/jdx/arbitre/releases/assets/978712404"
 provenance = "github-attestations"
 
 [[tools."github:microsoft/winget-create"]]
